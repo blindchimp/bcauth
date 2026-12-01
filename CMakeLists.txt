@@ -2,6 +2,16 @@ cmake_minimum_required(VERSION 3.21)
 
 project(bcauth VERSION 0.1 LANGUAGES C CXX)
 
+option(BCAUTH_USE_CCACHE "Use ccache for compilation when available" ON)
+if(BCAUTH_USE_CCACHE)
+    find_program(BCAUTH_CCACHE_EXECUTABLE NAMES ccache ccache.exe)
+    if(BCAUTH_CCACHE_EXECUTABLE)
+        set(CMAKE_C_COMPILER_LAUNCHER "${BCAUTH_CCACHE_EXECUTABLE}")
+        set(CMAKE_CXX_COMPILER_LAUNCHER "${BCAUTH_CCACHE_EXECUTABLE}")
+        message(STATUS "bcauth: using ccache at ${BCAUTH_CCACHE_EXECUTABLE}")
+    endif()
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
