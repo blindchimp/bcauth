@@ -14,9 +14,7 @@
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QImage>
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-#  include <QPermissions>
-#endif
+#include <QPermissions>
 #include <QSettings>
 #include <QUrl>
 #include <QUuid>
@@ -32,6 +30,10 @@ AppController::AppController(QObject *parent)
     , m_clipboard(new ClipboardGuard(this))
 {
     loadSettings();
+
+    m_decodeWatcher = new QFutureWatcher<QString>(this);
+    connect(m_decodeWatcher, &QFutureWatcher<QString>::finished,
+            this, &AppController::onDecodeFinished);
 
     connect(qGuiApp, &QGuiApplication::applicationStateChanged,
             this, &AppController::onApplicationStateChanged);
@@ -377,32 +379,63 @@ void AppController::importImage(const QString &path)
 
 void AppController::startCamera()
 {
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-    QCameraPermission permission;
-    const Qt::PermissionStatus status = qApp->checkPermission(permission);
-    if (status == Qt::PermissionStatus::Denied) {
-        setError(QStringLiteral("Camera permission was denied"));
+    if (m_cameraActive)
         return;
-    }
-    if (status == Qt::PermissionStatus::Undetermined) {
-        qApp->requestPermission(permission, this, [this](const QPermission &result) {
-            if (result.status() == Qt::PermissionStatus::Granted)
-                startCamera();
-            else
-                setError(QStringLiteral("Camera permission was denied"));
-        });
-        return;
-    }
-#endif
 
-    m_cameraActive = true;
+    // Windows and Linux always report the camera permission as granted. On
+    // Android, iOS and macOS the system only prompts once the app asks for it;
+    // checking the permission alone never brings up the dialog. Qt's camera
+    // backend additionally just refuses to attach the capture device while the
+    // permission is not granted, so the request has to happen here.
+    const QCameraPermission permission;
+    const Qt::PermissionStatus status = qApp->checkPermission(permission);
+    if (status == Qt::PermissionStatus::Granted) {
+        activateCamera();
+        return;
+    }
+
+    if (status == Qt::PermissionStatus::Denied) {
+        setStatus(QString());
+        setError(QStringLiteral("Camera access is denied. Allow camera access for bcauth "
+                                "in the system privacy settings and try again."));
+        return;
+    }
+
+    qApp->requestPermission(permission, this, [this](const QPermission &result) {
+        if (result.status() == Qt::PermissionStatus::Granted) {
+            activateCamera();
+        } else {
+            setStatus(QString());
+            setError(QStringLiteral("Camera access is denied. Allow camera access for bcauth "
+                                    "in the system privacy settings and try again."));
+        }
+    });
+}
+
+void AppController::activateCamera()
+{
     m_qrScanning = false;
+    m_pendingFrame = QImage();
+    m_lastDecode.invalidate();
+    setError(QString());
     setStatus(QStringLiteral("Point the camera at the export QR code"));
+    setCameraActive(true);
 }
 
 void AppController::stopCamera()
 {
-    m_cameraActive = false;
+    m_qrScanning = false;
+    m_pendingFrame = QImage();
+    m_lastDecode.invalidate();
+    setCameraActive(false);
+}
+
+void AppController::setCameraActive(bool active)
+{
+    if (m_cameraActive == active)
+        return;
+    m_cameraActive = active;
+    emit cameraActiveChanged();
 }
 
 void AppController::attachVideoSink(QVideoSink *sink)
@@ -482,6 +515,15 @@ QString AppController::formatCode(const QString &code) const
     return formatted;
 }
 
+namespace {
+// Decoding a full-resolution camera frame (1552x1552 on a recent MacBook) costs
+// ~130 ms with ZXing, far more than the 33 ms between frames. Cap the size we
+// decode and rate-limit how often we start a decode; QR codes stay readable
+// well below this, and both keep the camera preview smooth.
+constexpr int kMaxScanEdge = 800;
+constexpr qint64 kMinDecodeIntervalMs = 80;
+} // namespace
+
 void AppController::onFrame(const QVideoFrame &frame)
 {
     if (!m_cameraActive || m_qrScanning || !frame.isValid())
@@ -491,22 +533,59 @@ void AppController::onFrame(const QVideoFrame &frame)
     if (image.isNull())
         return;
 
-    const QString uri = QrDecoder::decode(image);
-    if (uri.isEmpty())
+    // Never queue frames while a decode is in flight; just remember the newest
+    // one. Otherwise the backlog grows without bound and the UI freezes.
+    if (m_decodeWatcher->isRunning()) {
+        m_pendingFrame = image;
+        return;
+    }
+
+    if (m_lastDecode.isValid() && m_lastDecode.elapsed() < kMinDecodeIntervalMs)
         return;
 
-    m_qrScanning = true;
+    startDecode(image);
+}
 
-    // Do not stop the camera or emit qrScanned synchronously here.
-    // QVideoSink::videoFrameChanged is emitted from QV4L2Camera::readFrame(),
-    // which continues to use its capture buffers after the signal returns.
-    // Deactivating the QCamera from this callback frees those buffers and
-    // crashes the ffmpeg plugin. Defer to the next event-loop iteration.
-    QMetaObject::invokeMethod(this, [this, uri]() {
-        stopCamera();
-        emit qrScanned(uri);
-        importUri(uri);
-    }, Qt::QueuedConnection);
+void AppController::startDecode(const QImage &image)
+{
+    m_pendingFrame = QImage();
+    m_lastDecode.start();
+
+    // Decoding runs on a worker thread: doing it here would block the GUI
+    // thread and the video preview would never paint.
+    m_decodeWatcher->setFuture(QtConcurrent::run([image]() {
+        QImage scan = image;
+        if (scan.width() > kMaxScanEdge || scan.height() > kMaxScanEdge) {
+            scan = scan.scaled(kMaxScanEdge, kMaxScanEdge,
+                               Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+        return QrDecoder::decode(scan);
+    }));
+}
+
+void AppController::onDecodeFinished()
+{
+    const QString uri = m_decodeWatcher->result();
+
+    if (!m_cameraActive || m_qrScanning)
+        return;
+
+    if (!uri.isEmpty()) {
+        m_qrScanning = true;
+
+        // Stop the camera from the event loop rather than from inside this
+        // signal handler: tearing down the capture session while its own
+        // callbacks are still unwinding has crashed the ffmpeg plugin before.
+        QMetaObject::invokeMethod(this, [this, uri]() {
+            stopCamera();
+            emit qrScanned(uri);
+            importUri(uri);
+        }, Qt::QueuedConnection);
+        return;
+    }
+
+    if (!m_pendingFrame.isNull())
+        startDecode(m_pendingFrame);
 }
 
 void AppController::onApplicationStateChanged(Qt::ApplicationState state)

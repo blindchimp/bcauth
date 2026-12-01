@@ -12,8 +12,6 @@ Page {
     padding: 12
     background: Rectangle { color: "#151a20" }
 
-    property bool cameraOn: false
-
     ColumnLayout {
         anchors.fill: parent
         spacing: 8
@@ -179,19 +177,18 @@ Page {
                     }
 
                     Button {
-                        text: page.cameraOn ? "Stop camera" : "Scan with camera"
+                        text: app.cameraActive ? "Stop camera" : "Scan with camera"
                         Layout.fillWidth: true
                         onClicked: {
-                            page.cameraOn = !page.cameraOn
-                            if (page.cameraOn)
-                                app.startCamera()
-                            else
+                            if (app.cameraActive)
                                 app.stopCamera()
+                            else
+                                app.startCamera()
                         }
                     }
 
                     Rectangle {
-                        visible: page.cameraOn
+                        visible: app.cameraActive
                         Layout.fillWidth: true
                         Layout.preferredHeight: 300
                         color: "#000000"
@@ -205,7 +202,7 @@ Page {
 
                     Label {
                         text: app.status
-                        visible: text.length > 0 && page.cameraOn
+                        visible: text.length > 0 && app.cameraActive
                         color: "#9aa4af"
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -228,7 +225,7 @@ Page {
 
     Camera {
         id: camera
-        active: page.cameraOn
+        active: app.cameraActive
     }
 
     CaptureSession {
@@ -254,15 +251,12 @@ Page {
     Connections {
         target: app
         function onQrScanned(uri) {
-            page.cameraOn = false
             app.stopCamera()
         }
     }
 
     onVisibleChanged: {
-        if (!visible) {
-            page.cameraOn = false
+        if (!visible)
             app.stopCamera()
-        }
     }
 }

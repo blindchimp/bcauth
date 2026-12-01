@@ -110,6 +110,31 @@ qt_add_qml_module(bcauth
         qml/AddAccountPage.qml
 )
 
+if(APPLE)
+    set_target_properties(bcauth PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/macos/Info.plist
+        MACOSX_BUNDLE_BUNDLE_NAME bcauth
+        MACOSX_BUNDLE_GUI_IDENTIFIER org.bcauth.bcauth
+        MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+        MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+    )
+
+    # macOS only prompts for camera access when the bundle has a real code
+    # signature that binds its Info.plist. CMake output is merely linker-signed
+    # (adhoc) with the Info.plist unbound, which makes TCC refuse silently and
+    # Qt logs "Access to camera not granted" without ever showing a prompt.
+    set(BCAUTH_CODESIGN_IDENTITY "-" CACHE STRING
+        "Codesign identity for the macOS app bundle ('-' for ad-hoc, empty to skip signing)")
+    if(BCAUTH_CODESIGN_IDENTITY)
+        add_custom_command(TARGET bcauth POST_BUILD
+            COMMAND codesign --force --sign "${BCAUTH_CODESIGN_IDENTITY}"
+                    --timestamp=none "$<TARGET_BUNDLE_DIR:bcauth>"
+            COMMENT "Signing bcauth.app so macOS can request camera access"
+            VERBATIM)
+    endif()
+endif()
+
 if(ANDROID)
     set_target_properties(bcauth PROPERTIES
         QT_ANDROID_PACKAGE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/android

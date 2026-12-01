@@ -3,6 +3,9 @@
 #include "core/Types.h"
 #include "core/VaultStore.h"
 
+#include <QElapsedTimer>
+#include <QFutureWatcher>
+#include <QImage>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -22,6 +25,7 @@ class AppController : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+    Q_PROPERTY(bool cameraActive READ cameraActive NOTIFY cameraActiveChanged)
     Q_PROPERTY(AccountModel *accounts READ accounts CONSTANT)
     Q_PROPERTY(QString defaultVaultPath READ defaultVaultPath CONSTANT)
 
@@ -35,6 +39,7 @@ public:
     bool busy() const { return m_busy; }
     QString status() const { return m_status; }
     QString error() const { return m_error; }
+    bool cameraActive() const { return m_cameraActive; }
     AccountModel *accounts() const { return m_accountModel; }
     QString defaultVaultPath() const;
 
@@ -66,10 +71,12 @@ signals:
     void busyChanged();
     void statusChanged();
     void errorChanged();
+    void cameraActiveChanged();
     void qrScanned(const QString &uri);
 
 private slots:
     void onFrame(const QVideoFrame &frame);
+    void onDecodeFinished();
     void onApplicationStateChanged(Qt::ApplicationState state);
 
 private:
@@ -79,6 +86,9 @@ private:
     void setBusy(bool busy);
     void setStatus(const QString &status);
     void setError(const QString &error);
+    void activateCamera();
+    void setCameraActive(bool active);
+    void startDecode(const QImage &image);
     void refreshAccounts();
     void startKdf(const QString &password, const QByteArray &salt,
                   const KdfParams &params,
@@ -89,6 +99,9 @@ private:
     AccountModel *m_accountModel = nullptr;
     ClipboardGuard *m_clipboard = nullptr;
     QPointer<QVideoSink> m_cameraSink;
+    QFutureWatcher<QString> *m_decodeWatcher = nullptr;
+    QImage m_pendingFrame;
+    QElapsedTimer m_lastDecode;
 
     QString m_screen = QStringLiteral("location");
     QString m_vaultPath;
