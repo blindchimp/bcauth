@@ -21,6 +21,11 @@ Page {
             }
 
             ToolButton {
+                text: app.writable ? "Writable" : "Read-only"
+                onClicked: app.setWritable(!app.writable)
+            }
+
+            ToolButton {
                 text: "Add"
                 onClicked: addDialog.open()
             }
@@ -232,6 +237,22 @@ Page {
                         confirmPassword.text = ""
                     }
                 }
+            }
+
+            Label {
+                text: app.writableLockInfo().length > 0
+                      ? "Writable lock: " + app.writableLockInfo()
+                      : ""
+                color: "#9aa4af"
+                wrapMode: Text.WrapAnywhere
+                Layout.fillWidth: true
+            }
+
+            Button {
+                text: "Take over writable lock"
+                Layout.fillWidth: true
+                enabled: !app.writable
+                onClicked: app.takeOverWritable()
             }
 
             Button {

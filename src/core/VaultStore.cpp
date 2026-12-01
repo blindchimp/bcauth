@@ -8,10 +8,16 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QStandardPaths>
+#include <QCoreApplication>
+#include <QSysInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QUuid>
 
 #include <cstdio>
@@ -30,7 +36,6 @@ namespace {
 
 constexpr quint32 kMetaMagic = 0x4243414D;   // BCAM
 constexpr quint32 kAccountMagic = 0x42434141; // BCAA
-constexpr quint32 kAccountRecordMagic = 0x42434131; // BCA1
 constexpr char kVerifierPlaintext[] = "bcauth-vault-v1";
 
 QString uniqueConnectionName(const QString &prefix)
@@ -187,8 +192,10 @@ bool readMetaMap(QSqlDatabase &db, QHash<QString, QByteArray> *values,
                  QString *error)
 {
     QSqlQuery query(db);
-    if (!execSql(query, QStringLiteral("SELECT key, value FROM meta"), error))
+    if (!query.exec(QStringLiteral("SELECT key, value FROM meta"))) {
+        setError(error, query.lastError().text());
         return false;
+    }
 
     while (query.next()) {
         values->insert(query.value(0).toString(), query.value(1).toByteArray());
@@ -213,6 +220,39 @@ bool readMetaMap(QSqlDatabase &db, QHash<QString, QByteArray> *values,
     return true;
 }
 
+bool writeFileAtomic(const QString &targetPath, const QByteArray &data, QString *error)
+{
+    const QFileInfo info(targetPath);
+    QDir dir = info.absoluteDir();
+    if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
+        setError(error, QStringLiteral("Unable to create directory"));
+        return false;
+    }
+    const QString tempPath = dir.filePath(
+        QStringLiteral(".bcauth-%1.tmp")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
+    QFile file(tempPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        setError(error, file.errorString());
+        return false;
+    }
+    if (file.write(data) != data.size()) {
+        file.close();
+        QFile::remove(tempPath);
+        setError(error, QStringLiteral("Unable to write file"));
+        return false;
+    }
+    file.flush();
+    file.close();
+    fsyncPath(tempPath, false);
+    if (!atomicReplace(tempPath, targetPath, error)) {
+        QFile::remove(tempPath);
+        return false;
+    }
+    fsyncPath(dir.absolutePath(), true);
+    return true;
+}
+
 } // namespace
 
 VaultStore::VaultStore() = default;
@@ -220,6 +260,31 @@ VaultStore::VaultStore() = default;
 VaultStore::~VaultStore()
 {
     lock();
+}
+
+VaultStore::ResolvedPaths VaultStore::resolve(const QString &path)
+{
+    ResolvedPaths r;
+    QFileInfo fi(path);
+    if (fi.exists() && fi.isDir()) {
+        QDir dir(path);
+        r.metaPath = dir.filePath(QStringLiteral("meta.sqlite"));
+        r.accountsDir = dir.filePath(QStringLiteral("accounts"));
+        r.deletedDir = dir.filePath(QStringLiteral("deleted"));
+        r.lockPath = dir.filePath(QStringLiteral("writable.lock"));
+    } else {
+        QDir parent(fi.absolutePath());
+        r.metaPath = fi.absoluteFilePath();
+        r.accountsDir = parent.filePath(fi.fileName() + QStringLiteral(".accounts"));
+        r.deletedDir = parent.filePath(fi.fileName() + QStringLiteral(".deleted"));
+        r.lockPath = parent.filePath(fi.fileName() + QStringLiteral(".writable.lock"));
+    }
+    return r;
+}
+
+QString VaultStore::accountFileName(const QString &id)
+{
+    return id + QStringLiteral(".enc");
 }
 
 QString VaultStore::defaultPath()
@@ -230,7 +295,10 @@ QString VaultStore::defaultPath()
 
 bool VaultStore::vaultExists(const QString &path)
 {
-    return !path.isEmpty() && QFileInfo::exists(path) && QFileInfo(path).isFile();
+    if (path.isEmpty())
+        return false;
+    const ResolvedPaths r = resolve(path);
+    return QFileInfo::exists(r.metaPath) && QFileInfo(r.metaPath).isFile();
 }
 
 bool VaultStore::readMeta(const QString &path, VaultMeta *meta, QString *error)
@@ -244,11 +312,12 @@ bool VaultStore::readMeta(const QString &path, VaultMeta *meta, QString *error)
         return false;
     }
 
+    const ResolvedPaths r = resolve(path);
     const QString connection = uniqueConnectionName(QStringLiteral("bcauth_read"));
     bool ok = false;
     {
         QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
-        db.setDatabaseName(path);
+        db.setDatabaseName(r.metaPath);
         db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
         if (!db.open()) {
             setError(error, db.lastError().text());
@@ -323,15 +392,30 @@ bool VaultStore::createWithKey(const QString &path, const VaultMeta &meta,
 
     lock();
     m_path = path;
+    m_paths = resolve(path);
     m_meta = meta;
-    m_key = key;
+    m_passwordKey = key;
+    m_dataKey = Aead::randomBytes(Aead::KeySize);
     m_accounts.clear();
     m_unlocked = true;
+    m_writable = false;
+    m_ownsWritableLock = false;
 
-    if (!save(error)) {
+    QDir parent(QFileInfo(m_paths.metaPath).absolutePath());
+    if (!parent.exists() && !parent.mkpath(QStringLiteral("."))) {
+        setError(error, QStringLiteral("Unable to create vault directory"));
         lock();
         return false;
     }
+    QDir().mkpath(m_paths.accountsDir);
+    QDir().mkpath(m_paths.deletedDir);
+
+    m_passwordKey = key;
+    if (!saveMeta(error)) {
+        lock();
+        return false;
+    }
+
     return true;
 }
 
@@ -356,59 +440,79 @@ bool VaultStore::unlockWithKey(const QString &path, const VaultMeta &meta,
         return false;
     }
 
+    const ResolvedPaths r = resolve(path);
+
     QString verifierError;
-    const QByteArray verifier = Aead::decrypt(key, meta.verifier, metaAad(meta), &verifierError);
-    if (verifier != QByteArray(kVerifierPlaintext)) {
+    QByteArray verifier;
+    QByteArray encDataKey;
+    {
+        const QString connection = uniqueConnectionName(QStringLiteral("bcauth_unlock"));
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+        db.setDatabaseName(r.metaPath);
+        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+        if (!db.open()) {
+            setError(error, db.lastError().text());
+            QSqlDatabase::removeDatabase(connection);
+            return false;
+        }
+        QHash<QString, QByteArray> values;
+        if (!readMetaMap(db, &values, error)) {
+            db.close();
+            QSqlDatabase::removeDatabase(connection);
+            return false;
+        }
+        verifier = values.value(QStringLiteral("verifier"));
+        encDataKey = values.value(QStringLiteral("data_key"));
+        db.close();
+        QSqlDatabase::removeDatabase(connection);
+    }
+
+    const QByteArray check = Aead::decrypt(key, verifier, metaAad(meta), &verifierError);
+    if (check != QByteArray(kVerifierPlaintext)) {
         setError(error, QStringLiteral("Wrong password"));
         return false;
     }
 
-    const QString connection = uniqueConnectionName(QStringLiteral("bcauth_unlock"));
+    const QByteArray dataKey = Aead::decrypt(key, encDataKey, metaAad(meta), error);
+    if (dataKey.size() != Aead::KeySize) {
+        if (error && error->isEmpty())
+            setError(error, QStringLiteral("Unable to read vault data key"));
+        return false;
+    }
+
     QList<Account> accounts;
-    bool ok = false;
-    {
-        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
-        db.setDatabaseName(path);
-        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
-        if (!db.open()) {
-            setError(error, db.lastError().text());
-        } else {
-            QSqlQuery query(db);
-            if (execSql(query, QStringLiteral("SELECT id, blob FROM accounts ORDER BY id"), error)) {
-                ok = true;
-                while (query.next()) {
-                    const QString id = query.value(0).toString();
-                    const QByteArray blob = query.value(1).toByteArray();
-                    const QByteArray plaintext =
-                        Aead::decrypt(key, blob, accountAad(meta, id), error);
-                    if (plaintext.isEmpty()) {
-                        ok = false;
-                        break;
-                    }
-                    Account account;
-                    if (!deserializeAccount(plaintext, &account)) {
-                        setError(error, QStringLiteral("Unable to read an account record"));
-                        ok = false;
-                        break;
-                    }
-                    accounts.append(account);
-                }
-            }
-            db.close();
+    QDir accountsDir(r.accountsDir);
+    if (accountsDir.exists()) {
+        const QStringList entries = accountsDir.entryList(QStringList() << QStringLiteral("*.enc"), QDir::Files);
+        for (const QString &fileName : entries) {
+            const QString id = fileName.left(fileName.size() - 4);
+            if (QFileInfo::exists(r.deletedDir + QLatin1Char('/') + id + QStringLiteral(".tombstone")))
+                continue;
+            QFile file(accountsDir.filePath(fileName));
+            if (!file.open(QIODevice::ReadOnly))
+                continue;
+            const QByteArray blob = file.readAll();
+            file.close();
+            const QByteArray plaintext = Aead::decrypt(dataKey, blob, accountAad(meta, id), nullptr);
+            if (plaintext.isEmpty())
+                continue;
+            Account account;
+            if (!deserializeAccount(plaintext, &account))
+                continue;
+            accounts.append(account);
         }
     }
-    QSqlDatabase::removeDatabase(connection);
-
-    if (!ok)
-        return false;
 
     lock();
     m_path = path;
+    m_paths = r;
     m_meta = meta;
-    m_key = key;
+    m_passwordKey = key;
+    m_dataKey = dataKey;
     m_accounts = accounts;
     m_unlocked = true;
-    updateLoadedFileState();
+    m_writable = false;
+    m_ownsWritableLock = false;
     return true;
 }
 
@@ -421,6 +525,7 @@ bool VaultStore::changePassword(const QString &newPassword, QString *error)
 
     VaultMeta newMeta = m_meta;
     newMeta.salt = Kdf::randomBytes(Kdf::SaltSize);
+
     const QByteArray newKey = Kdf::derive(newPassword, newMeta.salt, newMeta.kdf, error);
     if (newKey.isEmpty())
         return false;
@@ -441,17 +546,17 @@ bool VaultStore::changePasswordWithKey(const VaultMeta &meta, const QByteArray &
     }
 
     const VaultMeta oldMeta = m_meta;
-    const QByteArray oldKey = m_key;
+    const QByteArray oldPasswordKey = m_passwordKey;
 
     m_meta = meta;
     m_meta.vaultId = oldMeta.vaultId;
     m_meta.formatVersion = oldMeta.formatVersion;
     m_meta.revision = oldMeta.revision;
-    m_key = key;
+    m_passwordKey = key;
 
-    if (!save(error)) {
+    if (!saveMeta(error)) {
         m_meta = oldMeta;
-        m_key = oldKey;
+        m_passwordKey = oldPasswordKey;
         return false;
     }
     return true;
@@ -459,16 +564,24 @@ bool VaultStore::changePasswordWithKey(const VaultMeta &meta, const QByteArray &
 
 void VaultStore::lock()
 {
-    if (!m_key.isEmpty()) {
-        m_key.fill(0);
-        m_key.clear();
+    releaseWritable();
+    if (!m_passwordKey.isEmpty()) {
+        m_passwordKey.fill(0);
+        m_passwordKey.clear();
+    }
+    if (!m_dataKey.isEmpty()) {
+        m_dataKey.fill(0);
+        m_dataKey.clear();
     }
     for (Account &account : m_accounts)
         account.clearSecret();
     m_accounts.clear();
     m_meta = VaultMeta{};
     m_path.clear();
+    m_paths = ResolvedPaths{};
     m_unlocked = false;
+    m_writable = false;
+    m_ownsWritableLock = false;
     m_loadedMtime = QDateTime();
     m_loadedSize = -1;
 }
@@ -492,6 +605,8 @@ bool VaultStore::hasAccount(const QString &issuer, const QString &name,
     return false;
 }
 
+// placeholder correction below
+
 bool VaultStore::addAccount(Account account, QString *error)
 {
     if (!m_unlocked) {
@@ -503,12 +618,16 @@ bool VaultStore::addAccount(Account account, QString *error)
     if (account.createdAt <= 0)
         account.createdAt = QDateTime::currentSecsSinceEpoch();
 
-    const QList<Account> oldAccounts = m_accounts;
-    m_accounts.append(account);
-    if (!save(error)) {
-        m_accounts = oldAccounts;
+    const QString fileName = m_paths.accountsDir + QLatin1Char('/') + accountFileName(account.id);
+    if (QFileInfo::exists(fileName)) {
+        setError(error, QStringLiteral("Account already exists"));
         return false;
     }
+
+    if (!writeAccountFile(account, error))
+        return false;
+
+    m_accounts.append(account);
     return true;
 }
 
@@ -519,15 +638,14 @@ bool VaultStore::deleteAccount(const QString &id, QString *error)
         return false;
     }
 
-    const QList<Account> oldAccounts = m_accounts;
     for (int i = 0; i < m_accounts.size(); ++i) {
         if (m_accounts.at(i).id == id) {
+            if (!removeAccountFile(id, error))
+                return false;
+            if (!writeTombstone(id, error))
+                return false;
             m_accounts[i].clearSecret();
             m_accounts.removeAt(i);
-            if (!save(error)) {
-                m_accounts = oldAccounts;
-                return false;
-            }
             return true;
         }
     }
@@ -543,14 +661,11 @@ bool VaultStore::updateAccount(const Account &account, QString *error)
         return false;
     }
 
-    const QList<Account> oldAccounts = m_accounts;
     for (int i = 0; i < m_accounts.size(); ++i) {
         if (m_accounts.at(i).id == account.id) {
-            m_accounts[i] = account;
-            if (!save(error)) {
-                m_accounts = oldAccounts;
+            if (!writeAccountFile(account, error))
                 return false;
-            }
+            m_accounts[i] = account;
             return true;
         }
     }
@@ -566,7 +681,6 @@ bool VaultStore::incrementCounter(const QString &id, QString *error)
         return false;
     }
 
-    const QList<Account> oldAccounts = m_accounts;
     for (Account &account : m_accounts) {
         if (account.id == id) {
             if (account.type != OtpType::Hotp) {
@@ -574,10 +688,8 @@ bool VaultStore::incrementCounter(const QString &id, QString *error)
                 return false;
             }
             ++account.counter;
-            if (!save(error)) {
-                m_accounts = oldAccounts;
+            if (!writeAccountFile(account, error))
                 return false;
-            }
             return true;
         }
     }
@@ -586,85 +698,204 @@ bool VaultStore::incrementCounter(const QString &id, QString *error)
     return false;
 }
 
-bool VaultStore::save(QString *error)
+bool VaultStore::reload(QString *error)
 {
     if (!m_unlocked) {
         setError(error, QStringLiteral("Vault is locked"));
         return false;
     }
-    if (m_path.isEmpty()) {
-        setError(error, QStringLiteral("Vault path is empty"));
-        return false;
-    }
-    if (m_key.size() != Aead::KeySize) {
-        setError(error, QStringLiteral("Invalid vault key"));
-        return false;
-    }
-
-    if (vaultExists(m_path)) {
-        VaultMeta diskMeta;
-        QString readError;
-        if (!readMeta(m_path, &diskMeta, &readError)) {
-            setError(error, QStringLiteral("Vault changed on disk: %1").arg(readError));
-            return false;
-        }
-        if (diskMeta.revision != m_meta.revision) {
-            setError(error, QStringLiteral("Vault changed on disk; reload before saving"));
-            return false;
-        }
-
-        const QFileInfo info(m_path);
-        if (m_loadedSize >= 0 && info.size() != m_loadedSize) {
-            setError(error, QStringLiteral("Vault changed on disk; reload before saving"));
-            return false;
-        }
-        if (m_loadedMtime.isValid() && info.lastModified() != m_loadedMtime) {
-            setError(error, QStringLiteral("Vault changed on disk; reload before saving"));
-            return false;
-        }
-    }
-
-    VaultMeta diskMeta = m_meta;
-    diskMeta.revision = m_meta.revision + 1;
-    diskMeta.verifier = Aead::encrypt(
-        m_key, QByteArray(kVerifierPlaintext), metaAad(diskMeta), error);
-    if (diskMeta.verifier.isEmpty())
-        return false;
-
-    const QFileInfo targetInfo(m_path);
-    QDir dir = targetInfo.absoluteDir();
-    if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
-        setError(error, QStringLiteral("Unable to create vault directory"));
-        return false;
-    }
-
-    const QString tempPath = dir.filePath(
-        QStringLiteral(".bcauth-%1.sqlite")
-            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
-
-    if (!buildDatabase(tempPath, diskMeta, m_key, m_accounts, error)) {
-        QFile::remove(tempPath);
-        return false;
-    }
-
-#ifdef Q_OS_UNIX
-    QFile::setPermissions(tempPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-#endif
-    fsyncPath(tempPath, false);
-    if (!atomicReplace(tempPath, m_path, error)) {
-        QFile::remove(tempPath);
-        return false;
-    }
-    fsyncPath(dir.absolutePath(), true);
-
-    m_meta = diskMeta;
-    updateLoadedFileState();
+    scanAccounts();
     return true;
 }
 
-bool VaultStore::buildDatabase(const QString &dbPath, const VaultMeta &meta,
-                               const QByteArray &key, const QList<Account> &accounts,
-                               QString *error)
+bool VaultStore::setWritable(bool writable, QString *error)
+{
+    return setWritable(writable, false, error);
+}
+
+bool VaultStore::setWritable(bool writable, bool force, QString *error)
+{
+    if (!m_unlocked) {
+        setError(error, QStringLiteral("Vault is locked"));
+        return false;
+    }
+    if (writable == m_writable && !(writable && !m_ownsWritableLock))
+        return true;
+
+    if (!writable) {
+        releaseWritable();
+        return true;
+    }
+
+    if (m_ownsWritableLock) {
+        m_writable = true;
+        return true;
+    }
+
+    if (writableLockExists() && !force) {
+        if (isWritableLockStale()) {
+            // stale lock can be overridden without explicit force
+        } else {
+            setError(error, QStringLiteral("Vault is writable elsewhere: %1").arg(writableLockInfo()));
+            return false;
+        }
+    }
+
+    if (writableLockExists()) {
+        removeWritableLock();
+    }
+
+    if (!writeWritableLock(error)) {
+        return false;
+    }
+    m_writable = true;
+    m_ownsWritableLock = true;
+    return true;
+}
+
+bool VaultStore::takeOverWritable(QString *error)
+{
+    return setWritable(true, true, error);
+}
+
+void VaultStore::releaseWritable()
+{
+    if (m_ownsWritableLock) {
+        removeWritableLock();
+    }
+    m_writable = false;
+    m_ownsWritableLock = false;
+}
+
+bool VaultStore::writableLockExists() const
+{
+    return QFileInfo::exists(m_paths.lockPath);
+}
+
+QString VaultStore::writableLockInfo() const
+{
+    QFile file(m_paths.lockPath);
+    if (!file.open(QIODevice::ReadOnly))
+        return QString();
+    const QByteArray data = file.readAll();
+    file.close();
+    const QJsonDocument doc = QJsonDocument::fromJson(data);
+    if (doc.isObject()) {
+        const QJsonObject obj = doc.object();
+        return obj.value(QStringLiteral("holder")).toString()
+               + QStringLiteral(" @ ")
+               + obj.value(QStringLiteral("host")).toString();
+    }
+    return QString::fromUtf8(data);
+}
+
+bool VaultStore::isWritableLockStale() const
+{
+    const QFileInfo info(m_paths.lockPath);
+    if (!info.exists())
+        return false;
+    const QDateTime modified = info.lastModified();
+    return modified.secsTo(QDateTime::currentDateTime()) > 60;
+}
+
+void VaultStore::refreshWritableLock()
+{
+    if (m_writable && m_ownsWritableLock)
+        writeWritableLock(nullptr);
+}
+
+bool VaultStore::readWritableLock(QString *error) const
+{
+    Q_UNUSED(error);
+    return writableLockExists();
+}
+
+bool VaultStore::writeWritableLock(QString *error)
+{
+    QJsonObject obj;
+    obj.insert(QStringLiteral("holder"), QString::number(QCoreApplication::applicationPid()));
+    obj.insert(QStringLiteral("host"), QSysInfo::machineHostName());
+    obj.insert(QStringLiteral("started"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+    const QByteArray data = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    return writeFileAtomic(m_paths.lockPath, data, error);
+}
+
+bool VaultStore::removeWritableLock()
+{
+    return QFile::remove(m_paths.lockPath);
+}
+
+bool VaultStore::writeAccountFile(const Account &account, QString *error)
+{
+    QDir().mkpath(m_paths.accountsDir);
+    const QString filePath = m_paths.accountsDir + QLatin1Char('/') + accountFileName(account.id);
+    const QByteArray plaintext = serializeAccount(account);
+    const QByteArray blob = Aead::encrypt(m_dataKey, plaintext, accountAad(m_meta, account.id), error);
+    if (blob.isEmpty())
+        return false;
+    return writeFileAtomic(filePath, blob, error);
+}
+
+bool VaultStore::removeAccountFile(const QString &id, QString *error)
+{
+    const QString filePath = m_paths.accountsDir + QLatin1Char('/') + accountFileName(id);
+    if (QFileInfo::exists(filePath) && !QFile::remove(filePath)) {
+        setError(error, QStringLiteral("Unable to remove account file"));
+        return false;
+    }
+    return true;
+}
+
+bool VaultStore::writeTombstone(const QString &id, QString *error)
+{
+    QDir().mkpath(m_paths.deletedDir);
+    const QString filePath = m_paths.deletedDir + QLatin1Char('/') + id + QStringLiteral(".tombstone");
+    return writeFileAtomic(filePath, QByteArrayLiteral("deleted"), error);
+}
+
+bool VaultStore::hasTombstone(const QString &id) const
+{
+    return QFileInfo::exists(m_paths.deletedDir + QLatin1Char('/') + id + QStringLiteral(".tombstone"));
+}
+
+void VaultStore::scanAccounts()
+{
+    m_accounts.clear();
+    QDir accountsDir(m_paths.accountsDir);
+    if (!accountsDir.exists())
+        return;
+
+    const QStringList entries = accountsDir.entryList(QStringList() << QStringLiteral("*.enc"), QDir::Files);
+    for (const QString &fileName : entries) {
+        const QString id = fileName.left(fileName.size() - 4);
+        if (QFileInfo::exists(m_paths.deletedDir + QLatin1Char('/') + id + QStringLiteral(".tombstone")))
+            continue;
+        QFile file(accountsDir.filePath(fileName));
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        const QByteArray blob = file.readAll();
+        file.close();
+        const QByteArray plaintext = Aead::decrypt(m_dataKey, blob, accountAad(m_meta, id), nullptr);
+        if (plaintext.isEmpty())
+            continue;
+        Account account;
+        if (!deserializeAccount(plaintext, &account))
+            continue;
+        m_accounts.append(account);
+    }
+}
+
+bool VaultStore::saveMeta(QString *error)
+{
+    m_meta.verifier = Aead::encrypt(m_passwordKey, QByteArray(kVerifierPlaintext), metaAad(m_meta), error);
+    if (m_meta.verifier.isEmpty())
+        return false;
+    return buildMetaDatabase(m_paths.metaPath, m_meta, m_passwordKey, m_dataKey, error);
+}
+
+bool VaultStore::buildMetaDatabase(const QString &dbPath, const VaultMeta &meta,
+                                   const QByteArray &key, const QByteArray &dataKey,
+                                   QString *error)
 {
     const QString connection = uniqueConnectionName(QStringLiteral("bcauth_write"));
     bool ok = false;
@@ -677,39 +908,25 @@ bool VaultStore::buildDatabase(const QString &dbPath, const VaultMeta &meta,
             QSqlQuery query(db);
             ok = execSql(query, QStringLiteral("PRAGMA journal_mode=DELETE"), error)
                  && execSql(query, QStringLiteral("PRAGMA synchronous=FULL"), error)
-                 && execSql(query, QStringLiteral("PRAGMA foreign_keys=ON"), error)
+                 && execSql(query, QStringLiteral("DROP TABLE IF EXISTS accounts"), error)
                  && execSql(query,
-                            QStringLiteral("CREATE TABLE meta("
+                            QStringLiteral("CREATE TABLE IF NOT EXISTS meta("
                                            "key TEXT PRIMARY KEY,"
                                            "value BLOB NOT NULL)"),
-                            error)
-                 && execSql(query,
-                            QStringLiteral("CREATE TABLE accounts("
-                                           "id TEXT PRIMARY KEY,"
-                                           "blob BLOB NOT NULL)"),
                             error);
 
             if (ok) {
                 db.transaction();
+                // clear old meta rows
+                QSqlQuery clearQuery(db);
+                clearQuery.exec(QStringLiteral("DELETE FROM meta"));
                 ok = writeAllMeta(query, meta, error);
                 if (ok) {
-                    query.prepare(QStringLiteral(
-                        "INSERT INTO accounts(id, blob) VALUES(?, ?)"));
-                    for (const Account &account : accounts) {
-                        const QByteArray blob = Aead::encrypt(
-                            key, serializeAccount(account),
-                            accountAad(meta, account.id), error);
-                        if (blob.isEmpty()) {
-                            ok = false;
-                            break;
-                        }
-                        query.bindValue(0, account.id);
-                        query.bindValue(1, blob);
-                        if (!query.exec()) {
-                            setError(error, query.lastError().text());
-                            ok = false;
-                            break;
-                        }
+                    const QByteArray encDataKey = Aead::encrypt(key, dataKey, metaAad(meta), error);
+                    if (encDataKey.isEmpty()) {
+                        ok = false;
+                    } else {
+                        ok = writeMetaRow(query, QStringLiteral("data_key"), encDataKey, error);
                     }
                 }
                 if (ok) {
@@ -728,9 +945,24 @@ bool VaultStore::buildDatabase(const QString &dbPath, const VaultMeta &meta,
     return ok;
 }
 
-void VaultStore::updateLoadedFileState()
+QStringList VaultStore::reconciliationFiles() const
 {
-    const QFileInfo info(m_path);
-    m_loadedMtime = info.lastModified();
-    m_loadedSize = info.size();
+    QStringList result;
+    QDir dir(m_paths.accountsDir);
+    if (!dir.exists())
+        return result;
+    const QStringList entries = dir.entryList(QDir::Files);
+    for (const QString &fileName : entries) {
+        if (!fileName.endsWith(QStringLiteral(".enc")))
+            result.append(dir.filePath(fileName));
+    }
+    // conflict copies often contain sync-conflict
+    QDir deletedDir(m_paths.deletedDir);
+    if (deletedDir.exists()) {
+        for (const QString &fileName : deletedDir.entryList(QDir::Files)) {
+            if (!fileName.endsWith(QStringLiteral(".tombstone")))
+                result.append(deletedDir.filePath(fileName));
+        }
+    }
+    return result;
 }

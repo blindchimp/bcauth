@@ -31,6 +31,11 @@ AppController::AppController(QObject *parent)
     , m_accountModel(new AccountModel(this))
     , m_clipboard(new ClipboardGuard(this))
 {
+    m_writableTimer = new QTimer(this);
+    m_writableTimer->setInterval(15000);
+    connect(m_writableTimer, &QTimer::timeout, this, [this]() {
+        m_vault.refreshWritableLock();
+    });
     loadSettings();
 
     connect(qGuiApp, &QGuiApplication::applicationStateChanged,
@@ -215,6 +220,7 @@ void AppController::lock()
     m_clipboard->clearNow();
     m_vault.lock();
     m_accountModel->clear();
+    setWritableState(false);
     setStatus(QString());
     setError(QString());
 
@@ -255,6 +261,10 @@ void AppController::copyCode(const QString &id)
 
 void AppController::deleteAccount(const QString &id)
 {
+    if (!m_writable) {
+        setError(QStringLiteral("Enable writable mode first"));
+        return;
+    }
     QString error;
     if (!m_vault.deleteAccount(id, &error)) {
         setError(error);
@@ -269,6 +279,10 @@ bool AppController::addManualAccount(const QString &issuer, const QString &name,
                                      const QString &type, const QString &algorithm,
                                      int digits, int period, quint64 counter)
 {
+    if (!m_writable) {
+        setError(QStringLiteral("Enable writable mode first"));
+        return false;
+    }
     const QByteArray secret = Base32::decode(secretBase32);
     if (secret.isEmpty()) {
         setError(QStringLiteral("Invalid Base32 secret"));
@@ -323,6 +337,10 @@ bool AppController::addManualAccount(const QString &issuer, const QString &name,
 
 void AppController::importUri(const QString &uri)
 {
+    if (!m_writable) {
+        setError(QStringLiteral("Enable writable mode first"));
+        return;
+    }
     QString error;
     const MigrationResult result = MigrationParser::parseUri(uri, &error);
     if (result.accounts.isEmpty()) {
@@ -469,6 +487,59 @@ void AppController::clearError()
 void AppController::backgrounded()
 {
     lockAndClear();
+}
+
+bool AppController::setWritable(bool writable)
+{
+    if (!m_vault.isUnlocked()) {
+        setError(QStringLiteral("Vault is locked"));
+        return false;
+    }
+    if (!writable) {
+        m_vault.releaseWritable();
+        setWritableState(false);
+        return true;
+    }
+
+    QString error;
+    if (!m_vault.setWritable(true, &error)) {
+        setError(error);
+        return false;
+    }
+    setWritableState(true);
+    return true;
+}
+
+bool AppController::takeOverWritable()
+{
+    if (!m_vault.isUnlocked()) {
+        setError(QStringLiteral("Vault is locked"));
+        return false;
+    }
+    QString error;
+    if (!m_vault.takeOverWritable(&error)) {
+        setError(error);
+        return false;
+    }
+    setWritableState(true);
+    return true;
+}
+
+QString AppController::writableLockInfo() const
+{
+    return m_vault.writableLockInfo();
+}
+
+void AppController::setWritableState(bool writable)
+{
+    if (m_writable == writable)
+        return;
+    m_writable = writable;
+    if (m_writable)
+        m_writableTimer->start();
+    else
+        m_writableTimer->stop();
+    emit writableChanged();
 }
 
 QString AppController::formatCode(const QString &code) const

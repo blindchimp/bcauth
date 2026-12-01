@@ -282,7 +282,11 @@ void CoreTests::vaultConflict()
     second.issuer = QStringLiteral("Second");
     second.name = QStringLiteral("second");
     second.secret = QByteArray("09876543210987654321");
-    QVERIFY(!writer2.addAccount(second, &error));
+    QVERIFY2(writer2.addAccount(second, &error), qPrintable(error));
+
+    // Reload writer1 to see writer2's account (reconciliation by union of files).
+    QVERIFY2(writer1.reload(&error), qPrintable(error));
+    QCOMPARE(writer1.accounts().size(), 2);
 }
 
 QTEST_GUILESS_MAIN(CoreTests)

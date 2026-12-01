@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 class VaultStore {
 public:
@@ -46,18 +47,60 @@ public:
     bool updateAccount(const Account &account, QString *error = nullptr);
     bool incrementCounter(const QString &id, QString *error = nullptr);
 
+    bool reload(QString *error = nullptr);
+
+    bool isWritable() const { return m_writable; }
+    bool setWritable(bool writable, QString *error = nullptr);
+    bool setWritable(bool writable, bool force, QString *error = nullptr);
+    bool takeOverWritable(QString *error = nullptr);
+    void releaseWritable();
+
+    bool writableLockExists() const;
+    QString writableLockInfo() const;
+    bool isWritableLockStale() const;
+    void refreshWritableLock();
+
+    QStringList reconciliationFiles() const;
+    QStringList reconciliationItems() const { return reconciliationFiles(); }
+    QStringList conflictFiles() const { return reconciliationFiles(); }
+    QString writableLockHolder() const { return writableLockInfo(); }
+    bool reloadAccounts(QString *error = nullptr) { return reload(error); }
+
 private:
-    bool save(QString *error);
-    bool buildDatabase(const QString &dbPath, const VaultMeta &meta,
-                       const QByteArray &key, const QList<Account> &accounts,
-                       QString *error);
-    void updateLoadedFileState();
+    struct ResolvedPaths {
+        QString metaPath;
+        QString accountsDir;
+        QString deletedDir;
+        QString lockPath;
+    };
+
+    static ResolvedPaths resolve(const QString &path);
+    static QString accountFileName(const QString &id);
+
+    bool readWritableLock(QString *error = nullptr) const;
+    bool writeWritableLock(QString *error = nullptr);
+    bool removeWritableLock();
+
+    bool writeAccountFile(const Account &account, QString *error = nullptr);
+    bool removeAccountFile(const QString &id, QString *error = nullptr);
+    bool writeTombstone(const QString &id, QString *error = nullptr);
+    bool hasTombstone(const QString &id) const;
+    void scanAccounts();
+
+    bool saveMeta(QString *error);
+    bool buildMetaDatabase(const QString &dbPath, const VaultMeta &meta,
+                           const QByteArray &key, const QByteArray &dataKey,
+                           QString *error);
 
     QString m_path;
+    ResolvedPaths m_paths;
     VaultMeta m_meta;
-    QByteArray m_key;
+    QByteArray m_passwordKey;
+    QByteArray m_dataKey;
     QList<Account> m_accounts;
     bool m_unlocked = false;
+    bool m_writable = false;
+    bool m_ownsWritableLock = false;
     QDateTime m_loadedMtime;
     qint64 m_loadedSize = -1;
 };
