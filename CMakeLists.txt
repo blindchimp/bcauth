@@ -1,0 +1,125 @@
+cmake_minimum_required(VERSION 3.21)
+
+project(bcauth VERSION 0.1 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+set(CMAKE_AUTOUIC ON)
+
+find_package(Qt6 6.12 REQUIRED COMPONENTS
+    Core
+    Gui
+    Qml
+    Quick
+    QuickControls2
+    Sql
+    Multimedia
+    Protobuf
+    Concurrent
+    Test
+)
+find_package(Threads REQUIRED)
+
+qt_standard_project_setup()
+
+find_program(BCAUTH_PROTOC_EXECUTABLE NAMES protoc protoc.exe)
+if(NOT BCAUTH_PROTOC_EXECUTABLE)
+    message(FATAL_ERROR
+        "protoc was not found. Qt Protobuf needs the protobuf compiler at build time. "
+        "Install protobuf-compiler or put protoc in PATH.")
+endif()
+
+set(BCAUTH_CRYPTO8_DIR
+    "/home/dwight/git/dwyco/bld/crypto8"
+    CACHE PATH "Directory containing the dwyco Crypto++ (crypto8) sources")
+
+include(cmake/Crypto8.cmake)
+include(cmake/Argon2.cmake)
+include(cmake/ZXing.cmake)
+
+add_library(bcauth_core STATIC
+    src/core/Account.cpp
+    src/core/Aead.cpp
+    src/core/Base32.cpp
+    src/core/Kdf.cpp
+    src/core/MigrationParser.cpp
+    src/core/Otp.cpp
+    src/core/QrDecoder.cpp
+    src/core/VaultStore.cpp
+)
+
+target_include_directories(bcauth_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(bcauth_core
+    PUBLIC
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Sql
+        Qt6::Protobuf
+        bcauth_crypto8
+        bcauth_argon2
+        ZXing
+        Threads::Threads
+)
+
+qt_add_protobuf(bcauth_core
+    PROTO_FILES
+        proto/migration.proto
+)
+
+qt_add_executable(bcauth
+    src/main.cpp
+    src/app/AccountModel.cpp
+    src/app/AccountModel.h
+    src/app/AppController.cpp
+    src/app/AppController.h
+    src/app/ClipboardGuard.cpp
+    src/app/ClipboardGuard.h
+)
+
+target_link_libraries(bcauth
+    PRIVATE
+        bcauth_core
+        Qt6::Quick
+        Qt6::QuickControls2
+        Qt6::Multimedia
+        Qt6::Concurrent
+)
+
+qt_add_qml_module(bcauth
+    URI Bcauth
+    VERSION 1.0
+    QML_FILES
+        qml/Main.qml
+        qml/VaultLocationPage.qml
+        qml/CreateVaultPage.qml
+        qml/UnlockPage.qml
+        qml/AccountsPage.qml
+        qml/AddAccountPage.qml
+)
+
+if(ANDROID)
+    set_target_properties(bcauth PROPERTIES
+        QT_ANDROID_PACKAGE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/android
+    )
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(bcauth_tests
+        tests/test_core.cpp
+    )
+    target_link_libraries(bcauth_tests
+        PRIVATE
+            bcauth_core
+            Qt6::Test
+    )
+    add_test(NAME bcauth_tests COMMAND bcauth_tests)
+endif()
+
+install(TARGETS bcauth
+    BUNDLE DESTINATION .
+    RUNTIME DESTINATION bin
+)
