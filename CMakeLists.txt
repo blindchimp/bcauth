@@ -33,7 +33,7 @@ if(NOT BCAUTH_PROTOC_EXECUTABLE)
 endif()
 
 set(BCAUTH_CRYPTO8_DIR
-    "/home/dwight/git/dwyco/bld/crypto8"
+    "$ENV{HOME}/git/dwyco/bld/crypto8"
     CACHE PATH "Directory containing the dwyco Crypto++ (crypto8) sources")
 
 include(cmake/Crypto8.cmake)
@@ -89,7 +89,7 @@ target_link_libraries(bcauth
 )
 
 qt_add_qml_module(bcauth
-    URI Bcauth
+    URI BcauthApp
     VERSION 1.0
     QML_FILES
         qml/Main.qml
