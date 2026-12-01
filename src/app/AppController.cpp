@@ -410,10 +410,10 @@ void AppController::attachVideoSink(QVideoSink *sink)
     if (m_cameraSink == sink)
         return;
     if (m_cameraSink)
-        disconnect(m_cameraSink, nullptr, this, nullptr);
+        disconnect(m_cameraSink.data(), nullptr, this, nullptr);
     m_cameraSink = sink;
     if (m_cameraSink) {
-        connect(m_cameraSink, &QVideoSink::videoFrameChanged,
+        connect(m_cameraSink.data(), &QVideoSink::videoFrameChanged,
                 this, &AppController::onFrame);
     }
 }
@@ -496,9 +496,17 @@ void AppController::onFrame(const QVideoFrame &frame)
         return;
 
     m_qrScanning = true;
-    stopCamera();
-    emit qrScanned(uri);
-    importUri(uri);
+
+    // Do not stop the camera or emit qrScanned synchronously here.
+    // QVideoSink::videoFrameChanged is emitted from QV4L2Camera::readFrame(),
+    // which continues to use its capture buffers after the signal returns.
+    // Deactivating the QCamera from this callback frees those buffers and
+    // crashes the ffmpeg plugin. Defer to the next event-loop iteration.
+    QMetaObject::invokeMethod(this, [this, uri]() {
+        stopCamera();
+        emit qrScanned(uri);
+        importUri(uri);
+    }, Qt::QueuedConnection);
 }
 
 void AppController::onApplicationStateChanged(Qt::ApplicationState state)

@@ -4,6 +4,7 @@
 #include "core/VaultStore.h"
 
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QVideoFrame>
 #include <QVideoSink>
@@ -87,7 +88,7 @@ private:
     VaultStore m_vault;
     AccountModel *m_accountModel = nullptr;
     ClipboardGuard *m_clipboard = nullptr;
-    QVideoSink *m_cameraSink = nullptr;
+    QPointer<QVideoSink> m_cameraSink;
 
     QString m_screen = QStringLiteral("location");
     QString m_vaultPath;
