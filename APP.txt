@@ -1,0 +1,13 @@
+* this app is a simple cross platform OTP authenticator
+* the UI should be implemented in qt6.12/QML and targets desktop platforms and Android and iOS
+* it should be able to import a set of accounts from google authenticator using the qr-code exported from it.
+* for parsing the google export, try to keep the number of non-qt dependencies to a minimum. do it "by hand" if needed. prefer qt protobuf support over "by hand" parsing.
+* it should use argon2id and aes-256-GCM to store the secret locally (called the vault).
+* use the argon2id reference implementation. you can use the crypto8 aes-gcm encryption available in the "dwyco/bld/crypto8". avoid openssl, as it is sometimes difficult to integrate.
+* the secrets will be backed-up and synced using tools like syncthing, so updates to the vault should be atomic
+* use sqlite as the vault storage format, however, do not use the encrypted sqlite database. instead encrypt the contents of the rows in the database.
+* the app UI flow should be simple: start->enter password to vault->show otp accounts with numeric passwords->allow selection of password to clipboard.
+* when the app is closed, or put in the background, the clipboard should be cleared. the clipboard should be cleared after 30 seconds regardless.
+* there should be a way to add an account to the current set of accounts. both with a qtcode and manually.
+* there should be a way to delete an account as well.
+
