@@ -122,7 +122,7 @@ Page {
                     Button {
                         text: "Add account"
                         Layout.fillWidth: true
-                        enabled: !app.busy
+                        enabled: !app.busy && app.writable
                         onClicked: {
                             if (app.addManualAccount(
                                     issuer.text,
@@ -168,19 +168,21 @@ Page {
                     Button {
                         text: "Import link"
                         Layout.fillWidth: true
-                        enabled: !app.busy
+                        enabled: !app.busy && app.writable
                         onClicked: app.importUri(uriText.text)
                     }
 
                     Button {
                         text: "Choose QR image…"
                         Layout.fillWidth: true
+                        enabled: app.writable
                         onClicked: qrFileDialog.open()
                     }
 
                     Button {
                         text: page.cameraOn ? "Stop camera" : "Scan with camera"
                         Layout.fillWidth: true
+                        enabled: app.writable || page.cameraOn
                         onClicked: {
                             page.cameraOn = !page.cameraOn
                             if (page.cameraOn)

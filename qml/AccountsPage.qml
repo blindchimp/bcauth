@@ -27,6 +27,7 @@ Page {
 
             ToolButton {
                 text: "Add"
+                enabled: app.writable
                 onClicked: addDialog.open()
             }
 
@@ -94,6 +95,7 @@ Page {
                             text: "Delete"
                             flat: true
                             font.pixelSize: 11
+                            enabled: app.writable
                             onClicked: {
                                 deleteDialog.pendingId = accountId
                                 deleteDialog.open()
@@ -226,7 +228,7 @@ Page {
             Button {
                 text: "Change password"
                 Layout.fillWidth: true
-                enabled: !app.busy
+                enabled: !app.busy && app.writable
                 onClicked: {
                     if (newPassword.text !== confirmPassword.text) {
                         passwordMismatch.visible = true
