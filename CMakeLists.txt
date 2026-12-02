@@ -19,6 +19,24 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
+# Qt Protobuf needs the protobuf compiler at configure time, so look for it
+# before find_package(Qt6) reports a confusing missing Qt6ProtobufTools error.
+find_program(BCAUTH_PROTOC_EXECUTABLE NAMES protoc protoc.exe
+    HINTS
+        "$ENV{Protobuf_ROOT}/bin"
+        "$ENV{PROTOC_ROOT}/bin"
+)
+if(NOT BCAUTH_PROTOC_EXECUTABLE)
+    message(FATAL_ERROR
+        "protoc was not found. Qt Protobuf needs the protobuf compiler at build time. "
+        "Install protobuf-compiler or put protoc in PATH.")
+endif()
+
+# Let Qt's FindWrapProtoc use the same hinted installation.
+if(NOT DEFINED protobuf_ROOT AND DEFINED ENV{Protobuf_ROOT})
+    set(protobuf_ROOT "$ENV{Protobuf_ROOT}")
+endif()
+
 find_package(Qt6 6.12 REQUIRED COMPONENTS
     Core
     Gui
@@ -35,16 +53,18 @@ find_package(Threads REQUIRED)
 
 qt_standard_project_setup()
 
-find_program(BCAUTH_PROTOC_EXECUTABLE NAMES protoc protoc.exe)
-if(NOT BCAUTH_PROTOC_EXECUTABLE)
-    message(FATAL_ERROR
-        "protoc was not found. Qt Protobuf needs the protobuf compiler at build time. "
-        "Install protobuf-compiler or put protoc in PATH.")
+# Crypto++ (crypto8) normally lives under the user's home directory. HOME is a
+# POSIX variable; on Windows fall back to USERPROFILE.
+if(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
+    set(_bcauth_home_dir "$ENV{HOME}/git")
+else()
+    set(_bcauth_home_dir "$ENV{USERPROFILE}")
 endif()
 
 set(BCAUTH_CRYPTO8_DIR
-    "$ENV{HOME}/git/dwyco/bld/crypto8"
+    "${_bcauth_home_dir}/dwyco/bld/crypto8"
     CACHE PATH "Directory containing the dwyco Crypto++ (crypto8) sources")
+unset(_bcauth_home_dir)
 
 include(cmake/Crypto8.cmake)
 include(cmake/Argon2.cmake)
