@@ -3,10 +3,12 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickStyle>
 
 int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
+    QQuickStyle::setStyle(QStringLiteral("Material"));
     QCoreApplication::setOrganizationName(QStringLiteral("bcauth"));
     QCoreApplication::setApplicationName(QStringLiteral("bcauth"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.1"));

@@ -108,6 +108,7 @@ qt_add_qml_module(bcauth
         qml/UnlockPage.qml
         qml/AccountsPage.qml
         qml/AddAccountPage.qml
+        qml/SettingsPage.qml
 )
 
 if(APPLE)

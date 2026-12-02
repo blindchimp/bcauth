@@ -20,14 +20,32 @@ Page {
                 Layout.fillWidth: true
             }
 
+            Switch {
+                id: writableSwitch
+                text: "Writable"
+                checked: app.writable
+                onToggled: {
+                    if (!app.setWritable(checked))
+                        checked = app.writable
+                }
+            }
+
+            Connections {
+                target: app
+                function onWritableChanged() {
+                    writableSwitch.checked = app.writable
+                }
+            }
+
             ToolButton {
                 text: "Add"
-                onClicked: addDialog.open()
+                enabled: app.writable
+                onClicked: app.openAddAccount()
             }
 
             ToolButton {
                 text: "Settings"
-                onClicked: settingsDialog.open()
+                onClicked: app.openSettings()
             }
 
             ToolButton {
@@ -89,6 +107,7 @@ Page {
                             text: "Delete"
                             flat: true
                             font.pixelSize: 11
+                            enabled: app.writable
                             onClicked: {
                                 deleteDialog.pendingId = accountId
                                 deleteDialog.open()
@@ -168,103 +187,4 @@ Page {
         onRejected: pendingId = ""
     }
 
-    Dialog {
-        id: settingsDialog
-        modal: true
-        title: "Settings"
-        standardButtons: Dialog.Close
-        width: Math.min((Overlay.overlay ? Overlay.overlay.width : 420) * 0.94, 460)
-
-        contentItem: ColumnLayout {
-            spacing: 8
-            width: Math.min((Overlay.overlay ? Overlay.overlay.width : 420) * 0.86, 420)
-
-            Label {
-                text: "Vault"
-                font.bold: true
-            }
-
-            Label {
-                text: app.vaultPath
-                color: "#9aa4af"
-                wrapMode: Text.WrapAnywhere
-                Layout.fillWidth: true
-            }
-
-            Label {
-                text: "Change password"
-                font.bold: true
-                Layout.topMargin: 8
-            }
-
-            TextField {
-                id: newPassword
-                placeholderText: "New password"
-                echoMode: TextInput.Password
-                Layout.fillWidth: true
-            }
-
-            TextField {
-                id: confirmPassword
-                placeholderText: "Confirm new password"
-                echoMode: TextInput.Password
-                Layout.fillWidth: true
-            }
-
-            Label {
-                id: passwordMismatch
-                text: "Passwords do not match"
-                color: "#ffb4a9"
-                visible: false
-            }
-
-            Button {
-                text: "Change password"
-                Layout.fillWidth: true
-                enabled: !app.busy
-                onClicked: {
-                    if (newPassword.text !== confirmPassword.text) {
-                        passwordMismatch.visible = true
-                    } else {
-                        passwordMismatch.visible = false
-                        app.changePassword("", newPassword.text)
-                        newPassword.text = ""
-                        confirmPassword.text = ""
-                    }
-                }
-            }
-
-            Button {
-                text: "Lock now"
-                Layout.fillWidth: true
-                onClicked: {
-                    settingsDialog.close()
-                    app.lock()
-                }
-            }
-
-            Button {
-                text: "Use a different vault"
-                Layout.fillWidth: true
-                onClicked: {
-                    settingsDialog.close()
-                    app.lock()
-                    app.clearVaultPath()
-                }
-            }
-        }
-    }
-
-    Dialog {
-        id: addDialog
-        modal: true
-        title: "Add account"
-        width: Math.min((Overlay.overlay ? Overlay.overlay.width : 420) * 0.96, 520)
-        height: Math.min((Overlay.overlay ? Overlay.overlay.height : 780) * 0.92, 740)
-        padding: 0
-
-        contentItem: AddAccountPage {
-            onDone: addDialog.close()
-        }
-    }
 }

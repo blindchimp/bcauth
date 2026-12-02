@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QTimer>
 #include <QVideoFrame>
 #include <QVideoSink>
 
@@ -23,6 +24,7 @@ class AppController : public QObject {
     Q_PROPERTY(QString vaultPath READ vaultPath NOTIFY vaultPathChanged)
     Q_PROPERTY(bool hasVault READ hasVault NOTIFY vaultPathChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(bool writable READ writable NOTIFY writableChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(bool cameraActive READ cameraActive NOTIFY cameraActiveChanged)
@@ -37,6 +39,7 @@ public:
     QString vaultPath() const { return m_vaultPath; }
     bool hasVault() const;
     bool busy() const { return m_busy; }
+    bool writable() const { return m_writable; }
     QString status() const { return m_status; }
     QString error() const { return m_error; }
     bool cameraActive() const { return m_cameraActive; }
@@ -50,6 +53,10 @@ public:
     Q_INVOKABLE void unlock(const QString &password);
     Q_INVOKABLE void lock();
     Q_INVOKABLE void copyCode(const QString &id);
+    Q_INVOKABLE void openAddAccount();
+    Q_INVOKABLE void closeAddAccount();
+    Q_INVOKABLE void openSettings();
+    Q_INVOKABLE void closeSettings();
     Q_INVOKABLE void deleteAccount(const QString &id);
     Q_INVOKABLE bool addManualAccount(const QString &issuer, const QString &name,
                                       const QString &secretBase32,
@@ -62,6 +69,9 @@ public:
     Q_INVOKABLE void attachVideoSink(QVideoSink *sink);
     Q_INVOKABLE void changePassword(const QString &oldPassword, const QString &newPassword);
     Q_INVOKABLE void clearError();
+    Q_INVOKABLE bool setWritable(bool writable);
+    Q_INVOKABLE bool takeOverWritable();
+    Q_INVOKABLE QString writableLockInfo() const;
     Q_INVOKABLE void backgrounded();
     Q_INVOKABLE QString formatCode(const QString &code) const;
 
@@ -69,6 +79,7 @@ signals:
     void screenChanged();
     void vaultPathChanged();
     void busyChanged();
+    void writableChanged();
     void statusChanged();
     void errorChanged();
     void cameraActiveChanged();
@@ -84,6 +95,7 @@ private:
     void saveSettings();
     void setScreen(const QString &screen);
     void setBusy(bool busy);
+    void setWritableState(bool writable);
     void setStatus(const QString &status);
     void setError(const QString &error);
     void activateCamera();
@@ -98,6 +110,7 @@ private:
     VaultStore m_vault;
     AccountModel *m_accountModel = nullptr;
     ClipboardGuard *m_clipboard = nullptr;
+    QTimer *m_writableTimer = nullptr;
     QPointer<QVideoSink> m_cameraSink;
     QFutureWatcher<QString> *m_decodeWatcher = nullptr;
     QImage m_pendingFrame;
@@ -106,6 +119,7 @@ private:
     QString m_screen = QStringLiteral("location");
     QString m_vaultPath;
     bool m_busy = false;
+    bool m_writable = false;
     QString m_status;
     QString m_error;
     bool m_cameraActive = false;

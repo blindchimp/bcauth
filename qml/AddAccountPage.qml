@@ -7,8 +7,7 @@ import QtMultimedia
 Page {
     id: page
     signal done()
-    implicitWidth: 460
-    implicitHeight: 680
+    clip: true
     padding: 12
     background: Rectangle { color: "#151a20" }
 
@@ -19,8 +18,15 @@ Page {
         TabBar {
             id: tabBar
             Layout.fillWidth: true
-            TabButton { text: "Manual" }
-            TabButton { text: "Import" }
+            implicitWidth: 0
+            TabButton {
+                text: "Manual"
+                width: tabBar.width / tabBar.count
+            }
+            TabButton {
+                text: "Import"
+                width: tabBar.width / tabBar.count
+            }
         }
 
         StackLayout {
@@ -29,11 +35,13 @@ Page {
             Layout.fillHeight: true
 
             ScrollView {
+                id: manualScroll
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                contentWidth: availableWidth
 
                 ColumnLayout {
-                    width: parent.width
+                    width: manualScroll.availableWidth
                     spacing: 8
 
                     Label { text: "Issuer"; color: "#9aa4af" }
@@ -120,7 +128,7 @@ Page {
                     Button {
                         text: "Add account"
                         Layout.fillWidth: true
-                        enabled: !app.busy
+                        enabled: !app.busy && app.writable
                         onClicked: {
                             if (app.addManualAccount(
                                     issuer.text,
@@ -140,11 +148,13 @@ Page {
             }
 
             ScrollView {
+                id: importScroll
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                contentWidth: availableWidth
 
                 ColumnLayout {
-                    width: parent.width
+                    width: importScroll.availableWidth
                     spacing: 8
 
                     Label {
@@ -166,19 +176,21 @@ Page {
                     Button {
                         text: "Import link"
                         Layout.fillWidth: true
-                        enabled: !app.busy
+                        enabled: !app.busy && app.writable
                         onClicked: app.importUri(uriText.text)
                     }
 
                     Button {
                         text: "Choose QR image…"
                         Layout.fillWidth: true
+                        enabled: app.writable
                         onClicked: qrFileDialog.open()
                     }
 
                     Button {
                         text: app.cameraActive ? "Stop camera" : "Scan with camera"
                         Layout.fillWidth: true
+                        enabled: app.writable || page.cameraOn
                         onClicked: {
                             if (app.cameraActive)
                                 app.stopCamera()
