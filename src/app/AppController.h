@@ -48,6 +48,10 @@ public:
     Q_INVOKABLE void unlock(const QString &password);
     Q_INVOKABLE void lock();
     Q_INVOKABLE void copyCode(const QString &id);
+    Q_INVOKABLE void openAddAccount();
+    Q_INVOKABLE void closeAddAccount();
+    Q_INVOKABLE void openSettings();
+    Q_INVOKABLE void closeSettings();
     Q_INVOKABLE void deleteAccount(const QString &id);
     Q_INVOKABLE bool addManualAccount(const QString &issuer, const QString &name,
                                       const QString &secretBase32,

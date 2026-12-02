@@ -25,12 +25,20 @@ ApplicationWindow {
         currentIndex: app.screen === "location" ? 0
                     : app.screen === "create" ? 1
                     : app.screen === "unlock" ? 2
+                    : app.screen === "add" ? 4
+                    : app.screen === "settings" ? 5
                     : 3
 
         VaultLocationPage {}
         CreateVaultPage {}
         UnlockPage {}
         AccountsPage {}
+        AddAccountPage {
+            onDone: app.closeAddAccount()
+        }
+        SettingsPage {
+            onDone: app.closeSettings()
+        }
     }
 
     Dialog {

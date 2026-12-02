@@ -272,6 +272,42 @@ void AppController::copyCode(const QString &id)
     }
 }
 
+void AppController::openAddAccount()
+{
+    if (!m_vault.isUnlocked()) {
+        setError(QStringLiteral("Vault is locked"));
+        return;
+    }
+    if (!m_writable) {
+        setError(QStringLiteral("Enable writable mode first"));
+        return;
+    }
+    setError(QString());
+    setScreen(QStringLiteral("add"));
+}
+
+void AppController::closeAddAccount()
+{
+    if (m_vault.isUnlocked())
+        setScreen(QStringLiteral("accounts"));
+}
+
+void AppController::openSettings()
+{
+    if (!m_vault.isUnlocked()) {
+        setError(QStringLiteral("Vault is locked"));
+        return;
+    }
+    setError(QString());
+    setScreen(QStringLiteral("settings"));
+}
+
+void AppController::closeSettings()
+{
+    if (m_vault.isUnlocked())
+        setScreen(QStringLiteral("accounts"));
+}
+
 void AppController::deleteAccount(const QString &id)
 {
     if (!m_writable) {
