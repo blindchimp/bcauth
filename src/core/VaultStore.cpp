@@ -114,9 +114,15 @@ bool execSql(QSqlQuery &query, const QString &sql, QString *error)
 void fsyncPath(const QString &path, bool directory)
 {
 #ifdef Q_OS_WIN
-    Q_UNUSED(directory);
+    // Windows has no way to flush a directory: MoveFileEx() with
+    // MOVEFILE_WRITE_THROUGH already makes the rename durable.
+    if (directory)
+        return;
+    // FlushFileBuffers(), which _commit() uses, fails on a handle opened
+    // read-only; the debug CRT then reports the misleading "Invalid file
+    // descriptor" assertion. Open for read/write so the flush can succeed.
     QFile file(path);
-    if (file.open(QIODevice::ReadOnly)) {
+    if (file.open(QIODevice::ReadWrite)) {
         _commit(file.handle());
         file.close();
     }
