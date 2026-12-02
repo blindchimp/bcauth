@@ -49,7 +49,7 @@ public:
 
     bool reload(QString *error = nullptr);
 
-    bool isWritable() const { return m_writable; }
+    bool isWritable() const;
     bool setWritable(bool writable, QString *error = nullptr);
     bool setWritable(bool writable, bool force, QString *error = nullptr);
     bool takeOverWritable(QString *error = nullptr);
@@ -58,6 +58,7 @@ public:
     bool writableLockExists() const;
     QString writableLockInfo() const;
     bool isWritableLockStale() const;
+    bool verifyWritable(QString *error = nullptr);
     void refreshWritableLock();
 
     QStringList reconciliationFiles() const;
@@ -80,6 +81,8 @@ private:
     bool readWritableLock(QString *error = nullptr) const;
     bool writeWritableLock(QString *error = nullptr);
     bool removeWritableLock();
+    bool lockFileOwnedByMe() const;
+    bool ensureWritable(QString *error);
 
     bool writeAccountFile(const Account &account, QString *error = nullptr);
     bool removeAccountFile(const QString &id, QString *error = nullptr);
@@ -101,6 +104,7 @@ private:
     bool m_unlocked = false;
     bool m_writable = false;
     bool m_ownsWritableLock = false;
+    QString m_writableToken;
     QDateTime m_loadedMtime;
     qint64 m_loadedSize = -1;
 };

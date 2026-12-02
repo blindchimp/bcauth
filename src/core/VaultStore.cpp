@@ -445,27 +445,29 @@ bool VaultStore::unlockWithKey(const QString &path, const VaultMeta &meta,
     QString verifierError;
     QByteArray verifier;
     QByteArray encDataKey;
+    bool metaOk = false;
     {
         const QString connection = uniqueConnectionName(QStringLiteral("bcauth_unlock"));
-        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
-        db.setDatabaseName(r.metaPath);
-        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
-        if (!db.open()) {
-            setError(error, db.lastError().text());
-            QSqlDatabase::removeDatabase(connection);
-            return false;
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+            db.setDatabaseName(r.metaPath);
+            db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+            if (!db.open()) {
+                setError(error, db.lastError().text());
+            } else {
+                QHash<QString, QByteArray> values;
+                metaOk = readMetaMap(db, &values, error);
+                if (metaOk) {
+                    verifier = values.value(QStringLiteral("verifier"));
+                    encDataKey = values.value(QStringLiteral("data_key"));
+                }
+                db.close();
+            }
         }
-        QHash<QString, QByteArray> values;
-        if (!readMetaMap(db, &values, error)) {
-            db.close();
-            QSqlDatabase::removeDatabase(connection);
-            return false;
-        }
-        verifier = values.value(QStringLiteral("verifier"));
-        encDataKey = values.value(QStringLiteral("data_key"));
-        db.close();
         QSqlDatabase::removeDatabase(connection);
     }
+    if (!metaOk)
+        return false;
 
     const QByteArray check = Aead::decrypt(key, verifier, metaAad(meta), &verifierError);
     if (check != QByteArray(kVerifierPlaintext)) {
@@ -536,10 +538,8 @@ bool VaultStore::changePassword(const QString &newPassword, QString *error)
 bool VaultStore::changePasswordWithKey(const VaultMeta &meta, const QByteArray &key,
                                        QString *error)
 {
-    if (!m_unlocked) {
-        setError(error, QStringLiteral("Vault is locked"));
+    if (!ensureWritable(error))
         return false;
-    }
     if (key.size() != Aead::KeySize) {
         setError(error, QStringLiteral("Invalid vault key"));
         return false;
@@ -609,10 +609,8 @@ bool VaultStore::hasAccount(const QString &issuer, const QString &name,
 
 bool VaultStore::addAccount(Account account, QString *error)
 {
-    if (!m_unlocked) {
-        setError(error, QStringLiteral("Vault is locked"));
+    if (!ensureWritable(error))
         return false;
-    }
     if (account.id.isEmpty())
         account.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     if (account.createdAt <= 0)
@@ -633,10 +631,8 @@ bool VaultStore::addAccount(Account account, QString *error)
 
 bool VaultStore::deleteAccount(const QString &id, QString *error)
 {
-    if (!m_unlocked) {
-        setError(error, QStringLiteral("Vault is locked"));
+    if (!ensureWritable(error))
         return false;
-    }
 
     for (int i = 0; i < m_accounts.size(); ++i) {
         if (m_accounts.at(i).id == id) {
@@ -656,10 +652,8 @@ bool VaultStore::deleteAccount(const QString &id, QString *error)
 
 bool VaultStore::updateAccount(const Account &account, QString *error)
 {
-    if (!m_unlocked) {
-        setError(error, QStringLiteral("Vault is locked"));
+    if (!ensureWritable(error))
         return false;
-    }
 
     for (int i = 0; i < m_accounts.size(); ++i) {
         if (m_accounts.at(i).id == account.id) {
@@ -676,10 +670,8 @@ bool VaultStore::updateAccount(const Account &account, QString *error)
 
 bool VaultStore::incrementCounter(const QString &id, QString *error)
 {
-    if (!m_unlocked) {
-        setError(error, QStringLiteral("Vault is locked"));
+    if (!ensureWritable(error))
         return false;
-    }
 
     for (Account &account : m_accounts) {
         if (account.id == id) {
@@ -719,23 +711,17 @@ bool VaultStore::setWritable(bool writable, bool force, QString *error)
         setError(error, QStringLiteral("Vault is locked"));
         return false;
     }
-    if (writable == m_writable && !(writable && !m_ownsWritableLock))
-        return true;
-
     if (!writable) {
         releaseWritable();
         return true;
     }
 
     if (m_ownsWritableLock) {
-        m_writable = true;
-        return true;
+        return verifyWritable(error);
     }
 
     if (writableLockExists() && !force) {
-        if (isWritableLockStale()) {
-            // stale lock can be overridden without explicit force
-        } else {
+        if (!isWritableLockStale()) {
             setError(error, QStringLiteral("Vault is writable elsewhere: %1").arg(writableLockInfo()));
             return false;
         }
@@ -745,7 +731,9 @@ bool VaultStore::setWritable(bool writable, bool force, QString *error)
         removeWritableLock();
     }
 
+    m_writableToken = QUuid::createUuid().toString(QUuid::WithoutBraces);
     if (!writeWritableLock(error)) {
+        m_writableToken.clear();
         return false;
     }
     m_writable = true;
@@ -760,11 +748,12 @@ bool VaultStore::takeOverWritable(QString *error)
 
 void VaultStore::releaseWritable()
 {
-    if (m_ownsWritableLock) {
+    if (m_ownsWritableLock && lockFileOwnedByMe()) {
         removeWritableLock();
     }
     m_writable = false;
     m_ownsWritableLock = false;
+    m_writableToken.clear();
 }
 
 bool VaultStore::writableLockExists() const
@@ -800,8 +789,55 @@ bool VaultStore::isWritableLockStale() const
 
 void VaultStore::refreshWritableLock()
 {
-    if (m_writable && m_ownsWritableLock)
-        writeWritableLock(nullptr);
+    if (!m_writable || !m_ownsWritableLock)
+        return;
+    if (!ensureWritable(nullptr))
+        return;
+    writeWritableLock(nullptr);
+}
+
+bool VaultStore::isWritable() const
+{
+    return m_writable && m_ownsWritableLock && lockFileOwnedByMe();
+}
+
+bool VaultStore::verifyWritable(QString *error)
+{
+    return ensureWritable(error);
+}
+
+bool VaultStore::lockFileOwnedByMe() const
+{
+    if (m_writableToken.isEmpty())
+        return false;
+    QFile file(m_paths.lockPath);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    file.close();
+    if (!doc.isObject())
+        return false;
+    return doc.object().value(QStringLiteral("token")).toString() == m_writableToken;
+}
+
+bool VaultStore::ensureWritable(QString *error)
+{
+    if (!m_unlocked) {
+        setError(error, QStringLiteral("Vault is locked"));
+        return false;
+    }
+    if (!m_writable || !m_ownsWritableLock || m_writableToken.isEmpty()) {
+        setError(error, QStringLiteral("Write lock is not held"));
+        return false;
+    }
+    if (!lockFileOwnedByMe()) {
+        m_writable = false;
+        m_ownsWritableLock = false;
+        m_writableToken.clear();
+        setError(error, QStringLiteral("Write lock was lost to another instance"));
+        return false;
+    }
+    return true;
 }
 
 bool VaultStore::readWritableLock(QString *error) const
@@ -815,6 +851,7 @@ bool VaultStore::writeWritableLock(QString *error)
     QJsonObject obj;
     obj.insert(QStringLiteral("holder"), QString::number(QCoreApplication::applicationPid()));
     obj.insert(QStringLiteral("host"), QSysInfo::machineHostName());
+    obj.insert(QStringLiteral("token"), m_writableToken);
     obj.insert(QStringLiteral("started"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
     const QByteArray data = QJsonDocument(obj).toJson(QJsonDocument::Compact);
     return writeFileAtomic(m_paths.lockPath, data, error);

@@ -25,6 +25,7 @@ private slots:
     void otpAuthUri();
     void vaultRoundTrip();
     void vaultConflict();
+    void writableLockOwnership();
 };
 
 void CoreTests::base32()
@@ -201,6 +202,7 @@ void CoreTests::vaultRoundTrip()
     account.type = OtpType::Totp;
     account.digits = 6;
     account.period = 30;
+    QVERIFY2(store.setWritable(true, &error), qPrintable(error));
     QVERIFY2(store.addAccount(account, &error), qPrintable(error));
     QCOMPARE(store.accounts().size(), 1);
 
@@ -227,6 +229,7 @@ void CoreTests::vaultRoundTrip()
     newMeta.salt = Kdf::randomBytes(Kdf::SaltSize);
     const QByteArray newKey = Kdf::derive(QStringLiteral("new-password"),
                                           newMeta.salt, newMeta.kdf, &error);
+    QVERIFY2(unlocked.setWritable(true, &error), qPrintable(error));
     QVERIFY2(unlocked.changePasswordWithKey(newMeta, newKey, &error),
              qPrintable(error));
     unlocked.lock();
@@ -247,6 +250,7 @@ void CoreTests::vaultRoundTrip()
     QVERIFY2(finalStore.unlockWithKey(path, changedMeta, finalKey, &error),
              qPrintable(error));
     QCOMPARE(finalStore.accounts().size(), 1);
+    QVERIFY2(finalStore.setWritable(true, &error), qPrintable(error));
     QVERIFY2(finalStore.deleteAccount(finalStore.accounts().first().id, &error),
              qPrintable(error));
     QCOMPARE(finalStore.accounts().size(), 0);
@@ -276,17 +280,63 @@ void CoreTests::vaultConflict()
     first.issuer = QStringLiteral("First");
     first.name = QStringLiteral("first");
     first.secret = QByteArray("12345678901234567890");
+    QVERIFY2(writer1.setWritable(true, &error), qPrintable(error));
     QVERIFY2(writer1.addAccount(first, &error), qPrintable(error));
+
+    // A second instance must not be able to write while the first holds the lock.
+    QVERIFY(!writer2.setWritable(true, &error));
+    QVERIFY2(writer1.setWritable(false, &error), qPrintable(error));
+
+    Account second;
+    second.issuer = QStringLiteral("Second");
+    second.name = QStringLiteral("second");
+    second.secret = QByteArray("09876543210987654321");
+    QVERIFY2(writer2.setWritable(true, &error), qPrintable(error));
+    QVERIFY2(writer2.addAccount(second, &error), qPrintable(error));
+    QVERIFY2(writer2.setWritable(false, &error), qPrintable(error));
+
+    // Reload writer1 to see writer2's account (reconciliation by union of files).
+    QVERIFY2(writer1.reload(&error), qPrintable(error));
+    QCOMPARE(writer1.accounts().size(), 2);
+}
+
+void CoreTests::writableLockOwnership()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("vault.sqlite"));
+
+    QString error;
+    QVERIFY2(VaultStore().create(path, QStringLiteral("password"), &error),
+             qPrintable(error));
+
+    VaultMeta meta;
+    QVERIFY2(VaultStore::readMeta(path, &meta, &error), qPrintable(error));
+    const QByteArray key = Kdf::derive(QStringLiteral("password"), meta.salt,
+                                      meta.kdf, &error);
+
+    VaultStore writer1;
+    VaultStore writer2;
+    QVERIFY2(writer1.unlockWithKey(path, meta, key, &error), qPrintable(error));
+    QVERIFY2(writer2.unlockWithKey(path, meta, key, &error), qPrintable(error));
+
+    QVERIFY2(writer1.setWritable(true, &error), qPrintable(error));
+    QVERIFY2(writer2.takeOverWritable(&error), qPrintable(error));
+    QVERIFY(!writer1.isWritable());
+
+    Account first;
+    first.issuer = QStringLiteral("First");
+    first.name = QStringLiteral("first");
+    first.secret = QByteArray("12345678901234567890");
+    QVERIFY(!writer1.addAccount(first, &error));
+    QVERIFY(!writer1.isWritable());
+    QVERIFY(error.contains(QStringLiteral("lost")));
 
     Account second;
     second.issuer = QStringLiteral("Second");
     second.name = QStringLiteral("second");
     second.secret = QByteArray("09876543210987654321");
     QVERIFY2(writer2.addAccount(second, &error), qPrintable(error));
-
-    // Reload writer1 to see writer2's account (reconciliation by union of files).
-    QVERIFY2(writer1.reload(&error), qPrintable(error));
-    QCOMPARE(writer1.accounts().size(), 2);
 }
 
 QTEST_GUILESS_MAIN(CoreTests)

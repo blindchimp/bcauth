@@ -34,6 +34,14 @@ AppController::AppController(QObject *parent)
     m_writableTimer = new QTimer(this);
     m_writableTimer->setInterval(15000);
     connect(m_writableTimer, &QTimer::timeout, this, [this]() {
+        if (!m_writable)
+            return;
+        QString error;
+        if (!m_vault.verifyWritable(&error)) {
+            setWritableState(false);
+            setError(error);
+            return;
+        }
         m_vault.refreshWritableLock();
     });
     loadSettings();
@@ -165,6 +173,7 @@ void AppController::createVault(const QString &password, const QString &confirma
         }
 
         refreshAccounts();
+        setWritableState(false);
         setBusy(false);
         setStatus(QStringLiteral("Vault created"));
         setScreen(QStringLiteral("accounts"));
@@ -208,6 +217,7 @@ void AppController::unlock(const QString &password)
         }
 
         refreshAccounts();
+        setWritableState(false);
         setBusy(false);
         setStatus(QString());
         setScreen(QStringLiteral("accounts"));
@@ -252,10 +262,13 @@ void AppController::copyCode(const QString &id)
 
     if (hotp) {
         QString error;
-        if (!m_vault.incrementCounter(id, &error))
+        if (!m_vault.incrementCounter(id, &error)) {
+            if (!m_vault.isWritable())
+                setWritableState(false);
             setError(error);
-        else
+        } else {
             refreshAccounts();
+        }
     }
 }
 
@@ -267,6 +280,8 @@ void AppController::deleteAccount(const QString &id)
     }
     QString error;
     if (!m_vault.deleteAccount(id, &error)) {
+        if (!m_vault.isWritable())
+            setWritableState(false);
         setError(error);
         return;
     }
@@ -326,6 +341,8 @@ bool AppController::addManualAccount(const QString &issuer, const QString &name,
 
     QString error;
     if (!m_vault.addAccount(account, &error)) {
+        if (!m_vault.isWritable())
+            setWritableState(false);
         setError(error);
         return false;
     }
@@ -358,6 +375,8 @@ void AppController::importUri(const QString &uri)
             account.createdAt = QDateTime::currentSecsSinceEpoch();
         QString addError;
         if (!m_vault.addAccount(account, &addError)) {
+            if (!m_vault.isWritable())
+                setWritableState(false);
             setError(addError);
             refreshAccounts();
             return;
@@ -468,6 +487,8 @@ void AppController::changePassword(const QString &oldPassword, const QString &ne
 
         QString error;
         if (!m_vault.changePasswordWithKey(meta, key, &error)) {
+            if (!m_vault.isWritable())
+                setWritableState(false);
             setBusy(false);
             setStatus(QString());
             setError(error);
