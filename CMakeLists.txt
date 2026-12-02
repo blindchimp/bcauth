@@ -99,6 +99,13 @@ qt_add_protobuf(bcauth_core
         proto/migration.proto
 )
 
+if(APPLE)
+    set(BCAUTH_APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/macos/icon.icns")
+    set_source_files_properties("${BCAUTH_APP_ICON}" PROPERTIES
+        MACOSX_PACKAGE_LOCATION "Resources"
+    )
+endif()
+
 qt_add_executable(bcauth
     src/main.cpp
     src/app/AccountModel.cpp
@@ -107,6 +114,7 @@ qt_add_executable(bcauth
     src/app/AppController.h
     src/app/ClipboardGuard.cpp
     src/app/ClipboardGuard.h
+    ${BCAUTH_APP_ICON}
 )
 
 target_link_libraries(bcauth
@@ -135,6 +143,7 @@ if(APPLE)
     set_target_properties(bcauth PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/macos/Info.plist
+        MACOSX_BUNDLE_ICON_FILE icon.icns
         MACOSX_BUNDLE_BUNDLE_NAME bcauth
         MACOSX_BUNDLE_GUI_IDENTIFIER org.bcauth.bcauth
         MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
