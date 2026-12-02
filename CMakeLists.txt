@@ -53,6 +53,12 @@ find_package(Threads REQUIRED)
 
 qt_standard_project_setup()
 
+# Opt in to the current Qt CMake policy defaults; without these, configure
+# prints dev warnings for every policy Qt expects new projects to set.
+qt_policy(SET QTP0001 NEW) # QML module resource prefix is ":/qt/qml/"
+qt_policy(SET QTP0002 NEW) # Android deployment paths must be valid JSON strings
+qt_policy(SET QTP0004 NEW) # generate a qmldir for each directory with QML files
+
 # Crypto++ (crypto8) normally lives under the user's home directory. HOME is a
 # POSIX variable; on Windows fall back to USERPROFILE.
 if(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
@@ -186,5 +192,8 @@ endif()
 
 install(TARGETS bcauth
     BUNDLE DESTINATION .
+    # On Android the app is built as a MODULE (shared) library, which needs a
+    # LIBRARY destination; without one CMake errors during configure.
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION bin
 )
