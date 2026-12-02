@@ -184,13 +184,19 @@ Page {
                         text: "Choose QR image…"
                         Layout.fillWidth: true
                         enabled: app.writable
-                        onClicked: qrFileDialog.open()
+                        onClicked: {
+                            // The system picker covers this activity; tell the
+                            // controller so it does not lock the vault while we
+                            // are waiting for the user to pick a file.
+                            app.setExternalUiOpen(true)
+                            qrFileDialog.open()
+                        }
                     }
 
                     Button {
                         text: app.cameraActive ? "Stop camera" : "Scan with camera"
                         Layout.fillWidth: true
-                        enabled: app.writable || page.cameraOn
+                        enabled: app.writable || app.cameraActive
                         onClicked: {
                             if (app.cameraActive)
                                 app.stopCamera()
@@ -257,7 +263,11 @@ Page {
         title: "Choose QR image"
         fileMode: FileDialog.OpenFile
         nameFilters: ["Images (*.png *.jpg *.jpeg *.webp *.bmp)", "All files (*)"]
-        onAccepted: app.importImage(selectedFile.toString())
+        onAccepted: {
+            app.importImage(selectedFile.toString())
+            app.setExternalUiOpen(false)
+        }
+        onRejected: app.setExternalUiOpen(false)
     }
 
     Connections {

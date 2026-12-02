@@ -228,6 +228,9 @@ void AppController::unlock(const QString &password)
 
 void AppController::lock()
 {
+    // Release the camera before the UI moves to the unlock page; the preview
+    // would otherwise keep running behind the lock screen.
+    stopCamera();
     ++m_lockGeneration;
     m_clipboard->clearNow();
     m_vault.lock();
@@ -455,6 +458,11 @@ void AppController::startCamera()
     if (m_cameraActive)
         return;
 
+    if (!m_vault.isUnlocked() || m_screen != QStringLiteral("add")) {
+        setError(QStringLiteral("Open the import page before scanning"));
+        return;
+    }
+
     // Windows and Linux always report the camera permission as granted. On
     // Android, iOS and macOS the system only prompts once the app asks for it;
     // checking the permission alone never brings up the dialog. Qt's camera
@@ -474,7 +482,16 @@ void AppController::startCamera()
         return;
     }
 
+    // The permission prompt pauses the app on Android and iOS. Remember that
+    // the pause is ours so the vault is not locked while the prompt is up.
+    m_permissionRequestPending = true;
     qApp->requestPermission(permission, this, [this](const QPermission &result) {
+        m_permissionRequestPending = false;
+
+        // The user may have left the import page while the prompt was shown.
+        if (!m_vault.isUnlocked() || m_screen != QStringLiteral("add"))
+            return;
+
         if (result.status() == Qt::PermissionStatus::Granted) {
             activateCamera();
         } else {
@@ -487,6 +504,11 @@ void AppController::startCamera()
 
 void AppController::activateCamera()
 {
+    if (!m_vault.isUnlocked() || m_screen != QStringLiteral("add")) {
+        setCameraActive(false);
+        return;
+    }
+
     m_qrScanning = false;
     m_pendingFrame = QImage();
     m_lastDecode.invalidate();
@@ -716,19 +738,43 @@ void AppController::onDecodeFinished()
         startDecode(m_pendingFrame);
 }
 
+void AppController::setExternalUiOpen(bool open)
+{
+    m_externalUiOpen = open;
+}
+
 void AppController::onApplicationStateChanged(Qt::ApplicationState state)
 {
-    if (state == Qt::ApplicationActive)
+    if (state == Qt::ApplicationActive) {
+        // A system picker or prompt that we launched has returned.
+        m_externalUiOpen = false;
+        m_permissionRequestPending = false;
         return;
+    }
 
-    bool shouldLock = state == Qt::ApplicationSuspended
-                      || state == Qt::ApplicationHidden;
+    if (state == Qt::ApplicationInactive) {
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-    shouldLock = shouldLock || state == Qt::ApplicationInactive;
+        // Another window or a system dialog is on top of us. This is normally
+        // the app going away (app switcher, incoming call), so lock right away.
+        // Our own camera permission prompt and file picker also just pause the
+        // app, but they are flagged so they don't drop the user out of the
+        // add/import flow.
+        if (!m_permissionRequestPending && !m_externalUiOpen)
+            lockAndClear();
 #endif
+        return;
+    }
 
-    if (shouldLock)
-        lockAndClear();
+    // ApplicationSuspended or ApplicationHidden. When we launched a system
+    // file picker the app is only behind it: clear the clipboard but keep the
+    // vault key so the picked file can still be imported when we return.
+    if (m_externalUiOpen) {
+        m_clipboard->clearNow();
+        return;
+    }
+
+    // The app is no longer in the foreground, so drop the vault key too.
+    lockAndClear();
 }
 
 void AppController::loadSettings()

@@ -67,6 +67,7 @@ public:
     Q_INVOKABLE void startCamera();
     Q_INVOKABLE void stopCamera();
     Q_INVOKABLE void attachVideoSink(QVideoSink *sink);
+    Q_INVOKABLE void setExternalUiOpen(bool open);
     Q_INVOKABLE void changePassword(const QString &oldPassword, const QString &newPassword);
     Q_INVOKABLE void clearError();
     Q_INVOKABLE bool setWritable(bool writable);
@@ -124,5 +125,7 @@ private:
     QString m_error;
     bool m_cameraActive = false;
     bool m_qrScanning = false;
+    bool m_permissionRequestPending = false;
+    bool m_externalUiOpen = false;
     quint64 m_lockGeneration = 0;
 };
