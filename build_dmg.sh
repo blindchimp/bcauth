@@ -8,13 +8,14 @@
 #
 # WARNING: vibe coded, 2026
 
-# Build and package script for SkimView Qt6 app
+# Build and package script for BCAuth Qt6 app
 # Usage: ./build_dmg.sh [--sign] [--identity "Developer ID Application: Your Name"] [--notarize]
 
 set -e
 
 # Configuration
-QT_PATH="$HOME/Qt/6.12.1/macos"
+QT_VERSION="6.12.1"
+QT_PATH="$HOME/Qt/${QT_VERSION}/macos"
 QT_BIN="$QT_PATH/bin"
 APP_NAME="BCAuth"
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -76,7 +77,7 @@ echo ""
 
 # Check Qt installation
 if [ ! -d "$QT_PATH" ]; then
-    echo "Error: Qt not found at $QT_PATH"
+    echo "Error: Qt $QT_VERSION not found at $QT_PATH"
     exit 1
 fi
 

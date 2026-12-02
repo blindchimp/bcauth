@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=bcauth
+GenericName=Authenticator
+Comment=Simple OTP authenticator
+Exec=bcauth
+Icon=bcauth
+Terminal=false
+Categories=Utility;Security;
+Keywords=OTP;TOTP;HOTP;2FA;Authenticator;
+StartupWMClass=bcauth
