@@ -20,9 +20,21 @@ Page {
                 Layout.fillWidth: true
             }
 
-            ToolButton {
-                text: app.writable ? "Writable" : "Read-only"
-                onClicked: app.setWritable(!app.writable)
+            Switch {
+                id: writableSwitch
+                text: "Writable"
+                checked: app.writable
+                onToggled: {
+                    if (!app.setWritable(checked))
+                        checked = app.writable
+                }
+            }
+
+            Connections {
+                target: app
+                function onWritableChanged() {
+                    writableSwitch.checked = app.writable
+                }
             }
 
             ToolButton {
