@@ -268,16 +268,35 @@ export LDAI_OUTPUT="$BUILD_DIR/${APP_NAME}-${VERSION}-x86_64.AppImage"
 # Set QML sources so linuxdeploy-plugin-qt QML imports are bundled
 export QML_SOURCES_PATHS="$PROJECT_DIR"
 
-# Temporarily remove non-SQLite SQL driver plugins to avoid missing library
-# dependencies (libodbc, libpq, libclntsh, etc.). bcauth only uses SQLite.
-SQL_DRIVERS="$QT_PATH/plugins/sqldrivers"
-SQL_HIDDEN="$(mktemp -d)"
-for plugin in "$SQL_DRIVERS"/libqsql*.so; do
-    name=$(basename "$plugin" .so)
-    if [ "$name" != "libqsqlite" ]; then
-        mv "$plugin" "$SQL_HIDDEN/" 2>/dev/null || true
+# Exclude non-SQLite SQL drivers to avoid missing library dependencies
+# (libodbc, libpq, libclntsh, etc.). bcauth only uses SQLite. Do this via a
+# writable plugins overlay instead of modifying the (possibly read-only) Qt
+# installation.
+PLUGIN_OVERLAY="$(mktemp -d)"
+QMAKE_DIR="$(mktemp -d)"
+trap 'rm -rf "$PLUGIN_OVERLAY" "$QMAKE_DIR"' EXIT
+cp -a "$QT_PATH/plugins/." "$PLUGIN_OVERLAY/"
+rm -f "$PLUGIN_OVERLAY"/sqldrivers/libqsql*.so
+cp "$QT_PATH/plugins/sqldrivers/libqsqlite.so" "$PLUGIN_OVERLAY/sqldrivers/"
+
+QMAKE_WRAPPER="$QMAKE_DIR/qmake"
+cat > "$QMAKE_WRAPPER" << EOF
+#!/bin/bash
+REAL_QMAKE="$QT_PATH/bin/qmake"
+if [ "\$1" = "-query" ]; then
+    if [ "\$#" -eq 1 ]; then
+        "\$REAL_QMAKE" -query | sed "s|^QT_INSTALL_PLUGINS:.*|QT_INSTALL_PLUGINS:$PLUGIN_OVERLAY|"
+    elif [ "\$2" = "QT_INSTALL_PLUGINS" ]; then
+        echo "$PLUGIN_OVERLAY"
+    else
+        exec "\$REAL_QMAKE" "\$@"
     fi
-done
+else
+    exec "\$REAL_QMAKE" "\$@"
+fi
+EOF
+chmod +x "$QMAKE_WRAPPER"
+export QMAKE="$QMAKE_WRAPPER"
 
 # Override AppRun to use xdg-desktop-portal platform theme
 # The AppImage doesn't bundle libqgtk3.so, so Qt falls back to Fusion style
@@ -297,10 +316,6 @@ chmod +x "$APPDIR/AppRun"
     --output appimage \
     --desktop-file "$APPDIR/usr/share/applications/$APP_NAME.desktop" \
     --icon-file "$APPDIR/usr/share/icons/hicolor/256x256/apps/bcauth.png"
-
-# Restore all hidden SQL driver plugins
-mv "$SQL_HIDDEN"/*.so "$SQL_DRIVERS/" 2>/dev/null || true
-rmdir "$SQL_HIDDEN" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
 # Copy output to final location
