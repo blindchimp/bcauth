@@ -132,6 +132,13 @@ target_link_libraries(bcauth
         Qt6::Concurrent
 )
 
+# Embed the application icon so the window/taskbar icon works even when the
+# app is run directly (e.g. an un-integrated AppImage) rather than installed.
+qt_add_resources(bcauth "appicon"
+    PREFIX "/"
+    FILES icon.png
+)
+
 # On iOS, Qt Multimedia uses the FFmpeg backend, but Qt's FFmpeg xcframeworks
 # are not linked automatically. They must be linked and embedded in the app
 # bundle explicitly or the final link fails with undefined av* symbols.

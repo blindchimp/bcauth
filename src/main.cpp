@@ -1,6 +1,7 @@
 #include "app/AppController.h"
 
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -12,6 +13,11 @@ int main(int argc, char *argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("bcauth"));
     QCoreApplication::setApplicationName(QStringLiteral("bcauth"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.1"));
+
+    // Give the window/taskbar a real icon on Linux. The desktop file name lets
+    // Wayland compositors match the window to bcauth.desktop (and its icon).
+    QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/icon.png")));
+    QGuiApplication::setDesktopFileName(QStringLiteral("bcauth"));
 
     AppController controller;
 
