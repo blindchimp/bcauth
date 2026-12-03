@@ -1,4 +1,5 @@
 #include "app/AppController.h"
+#include "app/DesktopIntegration.h"
 
 #include <QGuiApplication>
 #include <QIcon>
@@ -18,6 +19,10 @@ int main(int argc, char *argv[])
     // Wayland compositors match the window to bcauth.desktop (and its icon).
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/icon.png")));
     QGuiApplication::setDesktopFileName(QStringLiteral("bcauth"));
+
+    // Register the launcher entry and icon on first run so the AppImage appears
+    // in the desktop menu without requiring a separate integration tool.
+    DesktopIntegration::ensureInstalled();
 
     AppController controller;
 

@@ -120,6 +120,8 @@ qt_add_executable(bcauth
     src/app/AppController.h
     src/app/ClipboardGuard.cpp
     src/app/ClipboardGuard.h
+    src/app/DesktopIntegration.cpp
+    src/app/DesktopIntegration.h
     ${BCAUTH_APP_ICON}
 )
 
