@@ -1,3 +1,4 @@
 * auto-close timeout (like 5 minutes), optional but default is yes
 * auto-backup: load the contents of the vault into an unencrypted sqlite file, copy that to Documents. optional with frequency set to daily or weekly.
 * desktop: toolbar icon for quick access. just open and exit in menu
+* on confirm dialogs, replace generic terms like "this" with something like the name being operated on.
