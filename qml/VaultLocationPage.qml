@@ -42,19 +42,19 @@ Page {
         }
 
         Button {
-            text: "Choose vault file…"
+            text: "Create a new vault file…"
             Layout.fillWidth: true
             onClicked: saveDialog.open()
         }
 
         Button {
-            text: "Open existing vault…"
+            text: "Use an existing vault…"
             Layout.fillWidth: true
             onClicked: openDialog.open()
         }
 
         Button {
-            text: "Skip (use app data location)"
+            text: "Skip (use default local vault)"
             Layout.fillWidth: true
             onClicked: app.skipVaultPath()
         }
@@ -64,7 +64,7 @@ Page {
 
     FileDialog {
         id: saveDialog
-        title: "Choose vault file"
+        title: "New vault file"
         fileMode: FileDialog.SaveFile
         nameFilters: ["SQLite vault (*.sqlite)", "All files (*)"]
         defaultSuffix: "sqlite"
@@ -73,7 +73,7 @@ Page {
 
     FileDialog {
         id: openDialog
-        title: "Open vault"
+        title: "Use vault file"
         fileMode: FileDialog.OpenFile
         nameFilters: ["SQLite vault (*.sqlite)", "All files (*)"]
         onAccepted: app.setVaultPath(selectedFile.toString())

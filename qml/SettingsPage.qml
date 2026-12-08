@@ -96,7 +96,7 @@ Page {
 
             Label {
                 text: app.writableLockInfo().length > 0
-                      ? "Writable lock: " + app.writableLockInfo()
+                      ? "Vault update guard: " + app.writableLockInfo()
                       : ""
                 color: "#9aa4af"
                 wrapMode: Text.WrapAnywhere
@@ -105,14 +105,14 @@ Page {
             }
 
             Button {
-                text: "Take over writable lock"
+                text: "Override vault update guard"
                 Layout.fillWidth: true
                 enabled: !app.writable
                 onClicked: app.takeOverWritable()
             }
 
             Button {
-                text: "Lock now"
+                text: "Lock vault now"
                 Layout.fillWidth: true
                 onClicked: app.lock()
             }

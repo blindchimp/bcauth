@@ -12,13 +12,13 @@ Page {
             anchors.fill: parent
             spacing: 4
 
-            Label {
-                text: "Accounts"
-                font.pixelSize: 20
-                font.bold: true
-                Layout.leftMargin: 12
-                Layout.fillWidth: true
-            }
+            // Label {
+            //     text: "Accounts"
+            //     font.pixelSize: 20
+            //     font.bold: true
+            //     Layout.leftMargin: 12
+            //     Layout.fillWidth: true
+            // }
 
             Switch {
                 id: writableSwitch
@@ -154,7 +154,7 @@ Page {
 
         Label {
             text: accountList.count === 0
-                  ? "No accounts yet. Use Add to import or create one."
+                  ? "No accounts yet. Use Add to import or create one. Click \"Writable\" to enable vault changes."
                   : app.status
             visible: accountList.count === 0 || text.length > 0
             color: "#9aa4af"
