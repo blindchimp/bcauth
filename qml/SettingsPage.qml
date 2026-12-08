@@ -95,8 +95,11 @@ Page {
             }
 
             Label {
-                text: app.writableLockInfo().length > 0
-                      ? "Vault update guard: " + app.writableLockInfo()
+                visible: app.writableLockInfo.length > 0
+                text: app.writableLockInfo.length > 0
+                      ? (app.writable
+                         ? "Vault update guard: this app (" + app.writableLockInfo + ")"
+                         : "Vault update guard: " + app.writableLockInfo)
                       : ""
                 color: "#9aa4af"
                 wrapMode: Text.WrapAnywhere

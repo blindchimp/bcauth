@@ -775,13 +775,19 @@ QString VaultStore::writableLockInfo() const
     const QByteArray data = file.readAll();
     file.close();
     const QJsonDocument doc = QJsonDocument::fromJson(data);
-    if (doc.isObject()) {
-        const QJsonObject obj = doc.object();
-        return obj.value(QStringLiteral("holder")).toString()
-               + QStringLiteral(" @ ")
-               + obj.value(QStringLiteral("host")).toString();
-    }
-    return QString::fromUtf8(data);
+    if (!doc.isObject())
+        return QString::fromUtf8(data).trimmed();
+
+    const QJsonObject obj = doc.object();
+    const QString holder = obj.value(QStringLiteral("holder")).toString().trimmed();
+    const QString host = obj.value(QStringLiteral("host")).toString().trimmed();
+    if (!holder.isEmpty() && !host.isEmpty())
+        return holder + QStringLiteral(" @ ") + host;
+    if (!holder.isEmpty())
+        return holder;
+    if (!host.isEmpty())
+        return host;
+    return QStringLiteral("unknown holder");
 }
 
 bool VaultStore::isWritableLockStale() const

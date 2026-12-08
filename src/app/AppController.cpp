@@ -304,6 +304,9 @@ void AppController::openSettings()
         return;
     }
     setError(QString());
+    // The guard file may have been created or removed by another instance
+    // while this one sat idle, so re-read it whenever the page opens.
+    emit writableLockInfoChanged();
     setScreen(QStringLiteral("settings"));
 }
 
@@ -615,6 +618,9 @@ bool AppController::setWritable(bool writable)
 
     QString error;
     if (!m_vault.setWritable(true, &error)) {
+        // The guard may be held by another instance; refresh the displayed
+        // holder before reporting the failure.
+        emit writableLockInfoChanged();
         setError(error);
         return false;
     }
@@ -630,6 +636,7 @@ bool AppController::takeOverWritable()
     }
     QString error;
     if (!m_vault.takeOverWritable(&error)) {
+        emit writableLockInfoChanged();
         setError(error);
         return false;
     }
@@ -652,6 +659,7 @@ void AppController::setWritableState(bool writable)
     else
         m_writableTimer->stop();
     emit writableChanged();
+    emit writableLockInfoChanged();
 }
 
 QString AppController::formatCode(const QString &code) const

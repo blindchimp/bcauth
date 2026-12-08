@@ -25,6 +25,7 @@ class AppController : public QObject {
     Q_PROPERTY(bool hasVault READ hasVault NOTIFY vaultPathChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(bool writable READ writable NOTIFY writableChanged)
+    Q_PROPERTY(QString writableLockInfo READ writableLockInfo NOTIFY writableLockInfoChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(bool cameraActive READ cameraActive NOTIFY cameraActiveChanged)
@@ -40,6 +41,7 @@ public:
     bool hasVault() const;
     bool busy() const { return m_busy; }
     bool writable() const { return m_writable; }
+    QString writableLockInfo() const;
     QString status() const { return m_status; }
     QString error() const { return m_error; }
     bool cameraActive() const { return m_cameraActive; }
@@ -72,7 +74,6 @@ public:
     Q_INVOKABLE void clearError();
     Q_INVOKABLE bool setWritable(bool writable);
     Q_INVOKABLE bool takeOverWritable();
-    Q_INVOKABLE QString writableLockInfo() const;
     Q_INVOKABLE void backgrounded();
     Q_INVOKABLE QString formatCode(const QString &code) const;
 
@@ -81,6 +82,7 @@ signals:
     void vaultPathChanged();
     void busyChanged();
     void writableChanged();
+    void writableLockInfoChanged();
     void statusChanged();
     void errorChanged();
     void cameraActiveChanged();
