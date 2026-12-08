@@ -12,6 +12,39 @@ if(BCAUTH_USE_CCACHE)
     endif()
 endif()
 
+# Read the human-facing version from VERSION.txt (a major version only) and
+# derive a full build string from git, mirroring build_appimage.sh.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt" APP_VERSION_MAJOR_RAW)
+string(STRIP "${APP_VERSION_MAJOR_RAW}" APP_VERSION_MAJOR)
+if(APP_VERSION_MAJOR STREQUAL "")
+    set(APP_VERSION_MAJOR "0")
+endif()
+
+execute_process(
+    COMMAND git rev-parse --short HEAD
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE APP_GIT_SHA
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+)
+if(APP_GIT_SHA STREQUAL "")
+    set(APP_GIT_SHA "unknown")
+endif()
+
+execute_process(
+    COMMAND git rev-list --count HEAD
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE APP_VERSION_BUILD
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+)
+if(APP_VERSION_BUILD STREQUAL "")
+    set(APP_VERSION_BUILD "0")
+endif()
+
+set(APP_VERSION "${APP_VERSION_MAJOR}+${APP_VERSION_BUILD}-${APP_GIT_SHA}")
+message(STATUS "bcauth: version ${APP_VERSION}")
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -132,6 +165,15 @@ target_link_libraries(bcauth
         Qt6::QuickControls2
         Qt6::Multimedia
         Qt6::Concurrent
+)
+
+# Expose the version to the C++ sources at compile time.
+target_compile_definitions(bcauth PRIVATE
+    APP_VERSION="${APP_VERSION}"
+    APP_VERSION_MAJOR="${APP_VERSION_MAJOR}"
+    APP_VERSION_BUILD="${APP_VERSION_BUILD}"
+    APP_GIT_SHA="${APP_GIT_SHA}"
+    $<$<CONFIG:Debug>:APP_BUILD_DEBUG>
 )
 
 # Embed the application icon so the window/taskbar icon works even when the

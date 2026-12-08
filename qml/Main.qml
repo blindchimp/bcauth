@@ -9,7 +9,7 @@ ApplicationWindow {
     width: 430
     height: 780
     visible: true
-    title: "bcauth"
+    title: appVersionTitle
     color: "#111418"
 
     onVisibilityChanged: function(visibility) {
