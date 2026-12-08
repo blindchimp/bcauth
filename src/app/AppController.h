@@ -17,6 +17,7 @@
 
 class AccountModel;
 class ClipboardGuard;
+class QEvent;
 
 class AppController : public QObject {
     Q_OBJECT
@@ -29,6 +30,7 @@ class AppController : public QObject {
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(bool cameraActive READ cameraActive NOTIFY cameraActiveChanged)
+    Q_PROPERTY(bool autoLock READ autoLock WRITE setAutoLock NOTIFY autoLockChanged)
     Q_PROPERTY(AccountModel *accounts READ accounts CONSTANT)
     Q_PROPERTY(QString defaultVaultPath READ defaultVaultPath CONSTANT)
 
@@ -45,8 +47,11 @@ public:
     QString status() const { return m_status; }
     QString error() const { return m_error; }
     bool cameraActive() const { return m_cameraActive; }
+    bool autoLock() const { return m_autoLockEnabled; }
     AccountModel *accounts() const { return m_accountModel; }
     QString defaultVaultPath() const;
+
+    void setAutoLock(bool enabled);
 
     Q_INVOKABLE void setVaultPath(const QString &path);
     Q_INVOKABLE void clearVaultPath();
@@ -86,12 +91,18 @@ signals:
     void statusChanged();
     void errorChanged();
     void cameraActiveChanged();
+    void autoLockChanged();
     void qrScanned(const QString &uri);
+    void minimizeRequested();
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private slots:
     void onFrame(const QVideoFrame &frame);
     void onDecodeFinished();
     void onApplicationStateChanged(Qt::ApplicationState state);
+    void onAutoLockTimeout();
 
 private:
     void loadSettings();
@@ -109,11 +120,13 @@ private:
                   const KdfParams &params,
                   std::function<void(const QByteArray &)> callback);
     void lockAndClear();
+    void restartAutoLockTimer();
 
     VaultStore m_vault;
     AccountModel *m_accountModel = nullptr;
     ClipboardGuard *m_clipboard = nullptr;
     QTimer *m_writableTimer = nullptr;
+    QTimer *m_autoLockTimer = nullptr;
     QPointer<QVideoSink> m_cameraSink;
     QFutureWatcher<QString> *m_decodeWatcher = nullptr;
     QImage m_pendingFrame;
@@ -126,6 +139,7 @@ private:
     QString m_status;
     QString m_error;
     bool m_cameraActive = false;
+    bool m_autoLockEnabled = true;
     bool m_qrScanning = false;
     bool m_permissionRequestPending = false;
     bool m_externalUiOpen = false;

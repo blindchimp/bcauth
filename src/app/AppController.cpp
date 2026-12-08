@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QEvent>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QGuiApplication>
@@ -23,6 +24,21 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <memory>
+
+namespace {
+
+constexpr int kAutoLockIntervalMs = 5 * 60 * 1000;
+
+bool platformSupportsMinimize()
+{
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS) || defined(Q_OS_WASM)
+    return false;
+#else
+    return true;
+#endif
+}
+
+} // namespace
 
 AppController::AppController(QObject *parent)
     : QObject(parent)
@@ -42,6 +58,14 @@ AppController::AppController(QObject *parent)
         }
         m_vault.refreshWritableLock();
     });
+
+    m_autoLockTimer = new QTimer(this);
+    m_autoLockTimer->setSingleShot(true);
+    m_autoLockTimer->setInterval(kAutoLockIntervalMs);
+    connect(m_autoLockTimer, &QTimer::timeout,
+            this, &AppController::onAutoLockTimeout);
+    qApp->installEventFilter(this);
+
     loadSettings();
 
     m_decodeWatcher = new QFutureWatcher<QString>(this);
@@ -179,6 +203,7 @@ void AppController::createVault(const QString &password, const QString &confirma
         setBusy(false);
         setStatus(QStringLiteral("Vault created"));
         setScreen(QStringLiteral("accounts"));
+        restartAutoLockTimer();
         emit vaultPathChanged();
     });
 }
@@ -223,6 +248,7 @@ void AppController::unlock(const QString &password)
         setBusy(false);
         setStatus(QString());
         setScreen(QStringLiteral("accounts"));
+        restartAutoLockTimer();
     });
 }
 
@@ -230,6 +256,7 @@ void AppController::lock()
 {
     // Release the camera before the UI moves to the unlock page; the preview
     // would otherwise keep running behind the lock screen.
+    m_autoLockTimer->stop();
     stopCamera();
     ++m_lockGeneration;
     m_clipboard->clearNow();
@@ -644,6 +671,19 @@ bool AppController::takeOverWritable()
     return true;
 }
 
+void AppController::setAutoLock(bool enabled)
+{
+    if (m_autoLockEnabled == enabled)
+        return;
+    m_autoLockEnabled = enabled;
+    saveSettings();
+    if (enabled)
+        restartAutoLockTimer();
+    else
+        m_autoLockTimer->stop();
+    emit autoLockChanged();
+}
+
 QString AppController::writableLockInfo() const
 {
     return m_vault.writableLockInfo();
@@ -757,6 +797,7 @@ void AppController::onApplicationStateChanged(Qt::ApplicationState state)
         // A system picker or prompt that we launched has returned.
         m_externalUiOpen = false;
         m_permissionRequestPending = false;
+        restartAutoLockTimer();
         return;
     }
 
@@ -785,10 +826,68 @@ void AppController::onApplicationStateChanged(Qt::ApplicationState state)
     lockAndClear();
 }
 
+bool AppController::eventFilter(QObject *watched, QEvent *event)
+{
+    if (m_autoLockTimer && m_autoLockEnabled && m_vault.isUnlocked()) {
+        switch (event->type()) {
+        case QEvent::KeyPress:
+        case QEvent::KeyRelease:
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseButtonDblClick:
+        case QEvent::MouseMove:
+        case QEvent::Wheel:
+        case QEvent::HoverMove:
+        case QEvent::TouchBegin:
+        case QEvent::TouchUpdate:
+        case QEvent::TouchEnd:
+        case QEvent::TabletPress:
+        case QEvent::TabletMove:
+        case QEvent::TabletRelease:
+            m_autoLockTimer->start();
+            break;
+        default:
+            break;
+        }
+    }
+    return QObject::eventFilter(watched, event);
+}
+
+void AppController::onAutoLockTimeout()
+{
+    if (!m_autoLockEnabled || !m_vault.isUnlocked())
+        return;
+
+    // A system file picker or permission prompt keeps the vault key alive; the
+    // user is still in the middle of an operation even if no app event arrives.
+    if (m_externalUiOpen || m_permissionRequestPending) {
+        restartAutoLockTimer();
+        return;
+    }
+
+    if (platformSupportsMinimize()) {
+        // Minimizing also reaches AppController::backgrounded() through the
+        // window's visibility handler, but lock directly as well so the vault
+        // is protected even if the window manager ignores the request.
+        emit minimizeRequested();
+    }
+    lockAndClear();
+}
+
+void AppController::restartAutoLockTimer()
+{
+    if (!m_autoLockEnabled || !m_vault.isUnlocked()) {
+        m_autoLockTimer->stop();
+        return;
+    }
+    m_autoLockTimer->start();
+}
+
 void AppController::loadSettings()
 {
     QSettings settings;
     m_vaultPath = settings.value(QStringLiteral("vault/path")).toString();
+    m_autoLockEnabled = settings.value(QStringLiteral("security/autoLock"), true).toBool();
 }
 
 void AppController::saveSettings()
@@ -798,6 +897,7 @@ void AppController::saveSettings()
         settings.remove(QStringLiteral("vault/path"));
     else
         settings.setValue(QStringLiteral("vault/path"), m_vaultPath);
+    settings.setValue(QStringLiteral("security/autoLock"), m_autoLockEnabled);
 }
 
 void AppController::setScreen(const QString &screen)

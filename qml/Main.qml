@@ -61,5 +61,8 @@ ApplicationWindow {
             if (app.error.length > 0)
                 errorDialog.open()
         }
+        function onMinimizeRequested() {
+            window.showMinimized()
+        }
     }
 }

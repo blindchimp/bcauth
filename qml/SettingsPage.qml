@@ -51,6 +51,23 @@ Page {
                 Layout.fillWidth: true
             }
 
+
+            CheckBox {
+                id: autoLockCheck
+                text: "Auto-lock after 5 minutes of inactivity"
+                checked: app.autoLock
+                onToggled: app.autoLock = checked
+                Layout.fillWidth: true
+            }
+
+            Label {
+                text: "When enabled, bcauth locks the vault after five minutes "
+                      + "without input. On desktop it also minimizes the window."
+                color: "#9aa4af"
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+
             Label {
                 text: "Change password"
                 font.bold: true
