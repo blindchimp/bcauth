@@ -38,7 +38,10 @@ Page {
             text: "Unlock"
             Layout.fillWidth: true
             enabled: !app.busy
-            onClicked: app.unlock(password.text)
+            onClicked: {
+                app.unlock(password.text)
+                password.text = ""
+            }
         }
 
         BusyIndicator {

@@ -117,6 +117,7 @@ add_library(bcauth_core STATIC
     src/core/MigrationParser.cpp
     src/core/Otp.cpp
     src/core/QrDecoder.cpp
+    src/core/Secure.h
     src/core/VaultStore.cpp
 )
 

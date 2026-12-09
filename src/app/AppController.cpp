@@ -6,6 +6,7 @@
 #include "core/Kdf.h"
 #include "core/MigrationParser.h"
 #include "core/QrDecoder.h"
+#include "core/Secure.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -24,10 +25,36 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <memory>
+#include <utility>
+
+#include <QSharedPointer>
 
 namespace {
 
 constexpr int kAutoLockIntervalMs = 5 * 60 * 1000;
+
+// QFuture keeps its result alive until the watcher/future is destroyed. Give
+// the stored buffer a deleter that wipes it, so an early shutdown cannot leave
+// a derived key behind in the thread pool's result storage.
+QSharedPointer<QByteArray> makeSecretBytes(QByteArray bytes)
+{
+    return QSharedPointer<QByteArray>(
+        new QByteArray(std::move(bytes)),
+        [](QByteArray *value) {
+            Secure::clear(*value);
+            delete value;
+        });
+}
+
+QSharedPointer<QString> makeSecretString(QString text)
+{
+    return QSharedPointer<QString>(
+        new QString(std::move(text)),
+        [](QString *value) {
+            Secure::clear(*value);
+            delete value;
+        });
+}
 
 bool platformSupportsMinimize()
 {
@@ -68,8 +95,8 @@ AppController::AppController(QObject *parent)
 
     loadSettings();
 
-    m_decodeWatcher = new QFutureWatcher<QString>(this);
-    connect(m_decodeWatcher, &QFutureWatcher<QString>::finished,
+    m_decodeWatcher = new QFutureWatcher<QSharedPointer<QString>>(this);
+    connect(m_decodeWatcher, &QFutureWatcher<QSharedPointer<QString>>::finished,
             this, &AppController::onDecodeFinished);
 
     connect(qGuiApp, &QGuiApplication::applicationStateChanged,
@@ -181,7 +208,7 @@ void AppController::createVault(const QString &password, const QString &confirma
     setBusy(true);
     setStatus(QStringLiteral("Creating vault…"));
 
-    startKdf(password, meta.salt, meta.kdf,
+    startKdf(password.toUtf8(), meta.salt, meta.kdf,
              [this, meta](const QByteArray &key) {
         if (key.isEmpty()) {
             setBusy(false);
@@ -224,7 +251,7 @@ void AppController::unlock(const QString &password)
     setBusy(true);
     setStatus(QStringLiteral("Unlocking vault…"));
 
-    startKdf(password, meta.salt, meta.kdf,
+    startKdf(password.toUtf8(), meta.salt, meta.kdf,
              [this, meta](const QByteArray &key) {
         if (key.isEmpty()) {
             setBusy(false);
@@ -282,7 +309,7 @@ void AppController::copyCode(const QString &id)
         return;
     }
 
-    const QString code = m_accountModel->codeForId(id);
+    QString code = m_accountModel->codeForId(id);
     if (code.isEmpty()) {
         setError(QStringLiteral("Unable to generate code"));
         return;
@@ -290,6 +317,7 @@ void AppController::copyCode(const QString &id)
 
     const bool hotp = account->type == OtpType::Hotp;
     m_clipboard->copy(code, 30000);
+    Secure::clear(code);
     setStatus(QStringLiteral("Code copied to clipboard"));
 
     if (hotp) {
@@ -369,7 +397,7 @@ bool AppController::addManualAccount(const QString &issuer, const QString &name,
         setError(QStringLiteral("Enable writable mode first"));
         return false;
     }
-    const QByteArray secret = Base32::decode(secretBase32);
+    QByteArray secret = Base32::decode(secretBase32);
     if (secret.isEmpty()) {
         setError(QStringLiteral("Invalid Base32 secret"));
         return false;
@@ -379,6 +407,7 @@ bool AppController::addManualAccount(const QString &issuer, const QString &name,
     const OtpType otpType = otpTypeFromName(type, &typeOk);
     if (!typeOk) {
         setError(QStringLiteral("Invalid OTP type"));
+        Secure::clear(secret);
         return false;
     }
 
@@ -386,15 +415,18 @@ bool AppController::addManualAccount(const QString &issuer, const QString &name,
     const OtpAlgorithm otpAlgorithm = otpAlgorithmFromName(algorithm, &algorithmOk);
     if (!algorithmOk) {
         setError(QStringLiteral("Invalid OTP algorithm"));
+        Secure::clear(secret);
         return false;
     }
 
     if (digits != 6 && digits != 8) {
         setError(QStringLiteral("Digits must be 6 or 8"));
+        Secure::clear(secret);
         return false;
     }
     if (otpType == OtpType::Totp && period <= 0) {
         setError(QStringLiteral("Period must be positive"));
+        Secure::clear(secret);
         return false;
     }
 
@@ -411,7 +443,9 @@ bool AppController::addManualAccount(const QString &issuer, const QString &name,
     account.createdAt = QDateTime::currentSecsSinceEpoch();
 
     QString error;
-    if (!m_vault.addAccount(account, &error)) {
+    const bool added = m_vault.addAccount(account, &error);
+    Secure::clear(secret);
+    if (!added) {
         if (!m_vault.isWritable())
             setWritableState(false);
         setError(error);
@@ -474,13 +508,14 @@ void AppController::importImage(const QString &path)
         return;
     }
 
-    const QString uri = QrDecoder::decode(image);
+    QString uri = QrDecoder::decode(image);
     if (uri.isEmpty()) {
         setError(QStringLiteral("No QR code found in image"));
         return;
     }
 
     importUri(uri);
+    Secure::clear(uri);
 }
 
 void AppController::startCamera()
@@ -597,7 +632,7 @@ void AppController::changePassword(const QString &oldPassword, const QString &ne
     setBusy(true);
     setStatus(QStringLiteral("Changing password…"));
 
-    startKdf(newPassword, meta.salt, meta.kdf,
+    startKdf(newPassword.toUtf8(), meta.salt, meta.kdf,
              [this, meta](const QByteArray &key) {
         if (key.isEmpty()) {
             setBusy(false);
@@ -757,31 +792,37 @@ void AppController::startDecode(const QImage &image)
             scan = scan.scaled(kMaxScanEdge, kMaxScanEdge,
                                Qt::KeepAspectRatio, Qt::SmoothTransformation);
         }
-        return QrDecoder::decode(scan);
+        return makeSecretString(QrDecoder::decode(scan));
     }));
 }
 
 void AppController::onDecodeFinished()
 {
-    const QString uri = m_decodeWatcher->result();
-
-    if (!m_cameraActive || m_qrScanning)
+    const QSharedPointer<QString> uri = m_decodeWatcher->result();
+    if (!uri)
         return;
 
-    if (!uri.isEmpty()) {
+    if (!m_cameraActive || m_qrScanning) {
+        Secure::clear(*uri);
+        return;
+    }
+
+    if (!uri->isEmpty()) {
         m_qrScanning = true;
 
         // Stop the camera from the event loop rather than from inside this
         // signal handler: tearing down the capture session while its own
         // callbacks are still unwinding has crashed the ffmpeg plugin before.
-        QMetaObject::invokeMethod(this, [this, uri]() {
+        QMetaObject::invokeMethod(this, [this, uri]() mutable {
             stopCamera();
-            emit qrScanned(uri);
-            importUri(uri);
+            emit qrScanned(*uri);
+            importUri(*uri);
+            Secure::clear(*uri);
         }, Qt::QueuedConnection);
         return;
     }
 
+    Secure::clear(*uri);
     if (!m_pendingFrame.isNull())
         startDecode(m_pendingFrame);
 }
@@ -937,36 +978,46 @@ void AppController::refreshAccounts()
     m_accountModel->setAccounts(m_vault.accounts());
 }
 
-void AppController::startKdf(const QString &password, const QByteArray &salt,
+void AppController::startKdf(QByteArray password, const QByteArray &salt,
                              const KdfParams &params,
                              std::function<void(const QByteArray &)> callback)
 {
     auto error = std::make_shared<QString>();
-    auto *watcher = new QFutureWatcher<QByteArray>(this);
+    auto *watcher = new QFutureWatcher<QSharedPointer<QByteArray>>(this);
     const quint64 generation = m_lockGeneration;
 
-    connect(watcher, &QFutureWatcher<QByteArray>::finished, this,
+    connect(watcher, &QFutureWatcher<QSharedPointer<QByteArray>>::finished, this,
             [this, watcher, error, callback, generation]() {
-        const QByteArray key = watcher->result();
+        const QSharedPointer<QByteArray> key = watcher->result();
         watcher->deleteLater();
 
         if (generation != m_lockGeneration) {
+            // The vault was locked while the KDF was running; the derived key
+            // must not survive in the watcher's stored result.
+            if (key)
+                Secure::clear(*key);
             setBusy(false);
             return;
         }
 
-        if (key.isEmpty()) {
+        if (!key || key->isEmpty()) {
             if (!error->isEmpty())
                 setError(*error);
             else
                 setError(QStringLiteral("Unable to derive vault key"));
         }
-        callback(key);
+        if (key)
+            callback(*key);
+        if (key)
+            Secure::clear(*key);
     });
 
-    watcher->setFuture(QtConcurrent::run([password, salt, params, error]() {
-        return Kdf::derive(password, salt, params, error.get());
-    }));
+    watcher->setFuture(QtConcurrent::run(
+        [password = std::move(password), salt, params, error]() mutable {
+            QByteArray key = Kdf::derive(password, salt, params, error.get());
+            Secure::clear(password);
+            return makeSecretBytes(std::move(key));
+        }));
 }
 
 void AppController::lockAndClear()

@@ -1,6 +1,7 @@
 #include "core/MigrationParser.h"
 
 #include "core/Base32.h"
+#include "core/Secure.h"
 
 #include "migration.qpb.h"
 
@@ -63,22 +64,26 @@ MigrationResult MigrationParser::parseUri(const QString &uri, QString *error)
 
     if (url.scheme() == QLatin1String("otpauth-migration")) {
         const QUrlQuery query(url);
-        const QString encoded = query.queryItemValue(QStringLiteral("data"),
-                                                     QUrl::FullyDecoded);
+        QString encoded = query.queryItemValue(QStringLiteral("data"),
+                                               QUrl::FullyDecoded);
         if (encoded.isEmpty()) {
             setError(error, QStringLiteral("Export URI does not contain data"));
             return {};
         }
 
         QByteArray base64 = encoded.toUtf8();
+        Secure::clear(encoded);
         base64.replace('-', '+');
         base64.replace('_', '/');
-        const QByteArray data = QByteArray::fromBase64(base64);
+        QByteArray data = QByteArray::fromBase64(base64);
+        Secure::clear(base64);
         if (data.isEmpty()) {
             setError(error, QStringLiteral("Export data is not valid Base64"));
             return {};
         }
-        return parseMigrationData(data, error);
+        MigrationResult result = parseMigrationData(data, error);
+        Secure::clear(data);
+        return result;
     }
 
     if (url.scheme() == QLatin1String("otpauth")) {
@@ -168,9 +173,10 @@ Account MigrationParser::parseOtpAuthUri(const QString &uri, bool *ok,
     }
 
     const QUrlQuery query(url);
-    const QString secretText = query.queryItemValue(QStringLiteral("secret"),
-                                                    QUrl::FullyDecoded);
-    const QByteArray secret = Base32::decode(secretText);
+    QString secretText = query.queryItemValue(QStringLiteral("secret"),
+                                              QUrl::FullyDecoded);
+    QByteArray secret = Base32::decode(secretText);
+    Secure::clear(secretText);
     if (secret.isEmpty()) {
         setError(error, QStringLiteral("Missing or invalid Base32 secret"));
         return {};
@@ -178,6 +184,7 @@ Account MigrationParser::parseOtpAuthUri(const QString &uri, bool *ok,
 
     Account account;
     account.secret = secret;
+    Secure::clear(secret);
     account.type = type;
     account.name = name;
     account.issuer = query.queryItemValue(QStringLiteral("issuer"),

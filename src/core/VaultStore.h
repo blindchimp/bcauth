@@ -37,7 +37,7 @@ public:
     bool isUnlocked() const { return m_unlocked; }
     QString path() const { return m_path; }
     const VaultMeta &meta() const { return m_meta; }
-    QList<Account> accounts() const { return m_accounts; }
+    const QList<Account> &accounts() const { return m_accounts; }
     const Account *findAccount(const QString &id) const;
     bool hasAccount(const QString &issuer, const QString &name,
                     const QByteArray &secret) const;
@@ -89,8 +89,9 @@ private:
     bool writeTombstone(const QString &id, QString *error = nullptr);
     bool hasTombstone(const QString &id) const;
     void scanAccounts();
+    void clearAccounts();
 
-    bool saveMeta(QString *error);
+    bool saveMeta(const QByteArray &passwordKey, QString *error);
     bool buildMetaDatabase(const QString &dbPath, const VaultMeta &meta,
                            const QByteArray &key, const QByteArray &dataKey,
                            QString *error);
@@ -98,7 +99,6 @@ private:
     QString m_path;
     ResolvedPaths m_paths;
     VaultMeta m_meta;
-    QByteArray m_passwordKey;
     QByteArray m_dataKey;
     QList<Account> m_accounts;
     bool m_unlocked = false;

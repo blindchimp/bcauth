@@ -26,6 +26,7 @@ public:
     Q_ENUM(Role)
 
     explicit AccountModel(QObject *parent = nullptr);
+    ~AccountModel() override;
 
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
@@ -42,6 +43,7 @@ private slots:
 
 private:
     QString codeFor(const Account &account) const;
+    void clearCodeCache();
 
     QList<Account> m_accounts;
     QTimer m_timer;

@@ -1,5 +1,7 @@
 #include "core/Aead.h"
 
+#include "core/Secure.h"
+
 #include <aes.h>
 #include <cryptlib.h>
 #include <gcm.h>
@@ -108,12 +110,12 @@ QByteArray Aead::decrypt(const QByteArray &key, const QByteArray &blob,
             static_cast<size_t>(ciphertext.size()));
 
         if (!ok) {
-            plaintext.fill(0);
+            Secure::clear(plaintext);
             setError(error, QStringLiteral("Authentication failed"));
             return {};
         }
     } catch (const std::exception &e) {
-        plaintext.fill(0);
+        Secure::clear(plaintext);
         setError(error, QString::fromLatin1(e.what()));
         return {};
     }

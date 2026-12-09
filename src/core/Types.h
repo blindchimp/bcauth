@@ -23,6 +23,13 @@ struct KdfParams {
 };
 
 struct Account {
+    Account() = default;
+    Account(const Account &) = default;
+    Account(Account &&) noexcept = default;
+    Account &operator=(const Account &) = default;
+    Account &operator=(Account &&) noexcept = default;
+    ~Account();
+
     QString id;
     QString issuer;
     QString name;

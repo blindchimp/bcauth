@@ -54,7 +54,11 @@ Page {
             text: "Create vault"
             Layout.fillWidth: true
             enabled: !app.busy
-            onClicked: app.createVault(password.text, confirmation.text)
+            onClicked: {
+                app.createVault(password.text, confirmation.text)
+                password.text = ""
+                confirmation.text = ""
+            }
         }
 
         BusyIndicator {
@@ -71,5 +75,12 @@ Page {
         }
 
         Item { Layout.fillHeight: true }
+    }
+
+    onVisibleChanged: {
+        if (!visible) {
+            password.text = ""
+            confirmation.text = ""
+        }
     }
 }

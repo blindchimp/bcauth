@@ -1,12 +1,20 @@
 #include "app/AccountModel.h"
 
 #include "core/Otp.h"
+#include "core/Secure.h"
 
 AccountModel::AccountModel(QObject *parent)
     : QAbstractListModel(parent)
 {
     m_timer.setInterval(1000);
     connect(&m_timer, &QTimer::timeout, this, &AccountModel::tick);
+}
+
+AccountModel::~AccountModel()
+{
+    clearCodeCache();
+    for (Account &account : m_accounts)
+        account.clearSecret();
 }
 
 int AccountModel::rowCount(const QModelIndex &parent) const
@@ -69,7 +77,7 @@ void AccountModel::setAccounts(const QList<Account> &accounts)
 {
     beginResetModel();
     m_accounts = accounts;
-    m_codeCache.clear();
+    clearCodeCache();
     endResetModel();
 
     if (m_accounts.isEmpty())
@@ -85,8 +93,15 @@ void AccountModel::clear()
     for (Account &account : m_accounts)
         account.clearSecret();
     m_accounts.clear();
-    m_codeCache.clear();
+    clearCodeCache();
     endResetModel();
+}
+
+void AccountModel::clearCodeCache()
+{
+    for (auto it = m_codeCache.begin(); it != m_codeCache.end(); ++it)
+        Secure::clear(it->second);
+    m_codeCache.clear();
 }
 
 QString AccountModel::codeForId(const QString &id) const
@@ -135,6 +150,9 @@ QString AccountModel::codeFor(const Account &account) const
         ? Otp::hotp(account.secret, counter, account.algorithm, account.digits)
         : Otp::totp(account.secret, account.algorithm, account.digits, account.period);
 
+    auto existing = m_codeCache.find(account.id);
+    if (existing != m_codeCache.end())
+        Secure::clear(existing->second);
     m_codeCache.insert(account.id, qMakePair(counter, code));
     return code;
 }

@@ -1,5 +1,7 @@
 #include "core/Otp.h"
 
+#include "core/Secure.h"
+
 #include <QDateTime>
 
 #include <hmac.h>
@@ -55,19 +57,23 @@ QString Otp::hotp(const QByteArray &secret, quint64 counter,
         value >>= 8;
     }
 
-    const QByteArray digest = hmacFor(algorithm, secret, message);
+    QByteArray digest = hmacFor(algorithm, secret, message);
     if (digest.isEmpty())
         return {};
 
     const int offset = digest.at(digest.size() - 1) & 0x0F;
-    if (offset + 4 > digest.size())
+    if (offset + 4 > digest.size()) {
+        Secure::clear(digest);
         return {};
+    }
 
     const quint32 binary =
         (quint32(quint8(digest.at(offset))) << 24)
         | (quint32(quint8(digest.at(offset + 1))) << 16)
         | (quint32(quint8(digest.at(offset + 2))) << 8)
         | quint32(quint8(digest.at(offset + 3)));
+
+    Secure::clear(digest);
 
     quint32 modulus = 1;
     for (int i = 0; i < digits; ++i)

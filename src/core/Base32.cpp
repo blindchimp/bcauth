@@ -1,5 +1,7 @@
 #include "core/Base32.h"
 
+#include "core/Secure.h"
+
 namespace {
 
 int decodeSymbol(QChar c)
@@ -27,8 +29,10 @@ QByteArray Base32::decode(const QString &text)
             break;
 
         const int value = decodeSymbol(c);
-        if (value < 0)
+        if (value < 0) {
+            Secure::zero(&buffer, sizeof(buffer));
             return {};
+        }
 
         buffer = (buffer << 5) | quint64(value);
         bits += 5;
@@ -38,6 +42,7 @@ QByteArray Base32::decode(const QString &text)
         }
     }
 
+    Secure::zero(&buffer, sizeof(buffer));
     if (out.isEmpty())
         return {};
     return out;

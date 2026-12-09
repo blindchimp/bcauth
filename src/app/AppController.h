@@ -8,6 +8,7 @@
 #include <QImage>
 #include <QObject>
 #include <QPointer>
+#include <QSharedPointer>
 #include <QString>
 #include <QTimer>
 #include <QVideoFrame>
@@ -116,7 +117,7 @@ private:
     void setCameraActive(bool active);
     void startDecode(const QImage &image);
     void refreshAccounts();
-    void startKdf(const QString &password, const QByteArray &salt,
+    void startKdf(QByteArray password, const QByteArray &salt,
                   const KdfParams &params,
                   std::function<void(const QByteArray &)> callback);
     void lockAndClear();
@@ -128,7 +129,7 @@ private:
     QTimer *m_writableTimer = nullptr;
     QTimer *m_autoLockTimer = nullptr;
     QPointer<QVideoSink> m_cameraSink;
-    QFutureWatcher<QString> *m_decodeWatcher = nullptr;
+    QFutureWatcher<QSharedPointer<QString>> *m_decodeWatcher = nullptr;
     QImage m_pendingFrame;
     QElapsedTimer m_lastDecode;
 

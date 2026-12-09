@@ -2,6 +2,7 @@
 
 #include "core/Aead.h"
 #include "core/Kdf.h"
+#include "core/Secure.h"
 
 #include <QDataStream>
 #include <QDir>
@@ -23,6 +24,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cerrno>
+#include <utility>
 
 #ifdef Q_OS_WIN
 #  include <windows.h>
@@ -377,11 +379,13 @@ bool VaultStore::create(const QString &path, const QString &password, QString *e
     meta.kdf = Kdf::defaults();
     meta.revision = 0;
 
-    const QByteArray key = Kdf::derive(password, meta.salt, meta.kdf, error);
+    QByteArray key = Kdf::derive(password, meta.salt, meta.kdf, error);
     if (key.isEmpty())
         return false;
 
-    return createWithKey(path, meta, key, error);
+    const bool ok = createWithKey(path, meta, key, error);
+    Secure::clear(key);
+    return ok;
 }
 
 bool VaultStore::createWithKey(const QString &path, const VaultMeta &meta,
@@ -400,7 +404,6 @@ bool VaultStore::createWithKey(const QString &path, const VaultMeta &meta,
     m_path = path;
     m_paths = resolve(path);
     m_meta = meta;
-    m_passwordKey = key;
     m_dataKey = Aead::randomBytes(Aead::KeySize);
     m_accounts.clear();
     m_unlocked = true;
@@ -416,8 +419,7 @@ bool VaultStore::createWithKey(const QString &path, const VaultMeta &meta,
     QDir().mkpath(m_paths.accountsDir);
     QDir().mkpath(m_paths.deletedDir);
 
-    m_passwordKey = key;
-    if (!saveMeta(error)) {
+    if (!saveMeta(key, error)) {
         lock();
         return false;
     }
@@ -431,11 +433,13 @@ bool VaultStore::unlock(const QString &path, const QString &password, QString *e
     if (!readMeta(path, &meta, error))
         return false;
 
-    const QByteArray key = Kdf::derive(password, meta.salt, meta.kdf, error);
+    QByteArray key = Kdf::derive(password, meta.salt, meta.kdf, error);
     if (key.isEmpty())
         return false;
 
-    return unlockWithKey(path, meta, key, error);
+    const bool ok = unlockWithKey(path, meta, key, error);
+    Secure::clear(key);
+    return ok;
 }
 
 bool VaultStore::unlockWithKey(const QString &path, const VaultMeta &meta,
@@ -475,14 +479,17 @@ bool VaultStore::unlockWithKey(const QString &path, const VaultMeta &meta,
     if (!metaOk)
         return false;
 
-    const QByteArray check = Aead::decrypt(key, verifier, metaAad(meta), &verifierError);
-    if (check != QByteArray(kVerifierPlaintext)) {
+    QByteArray check = Aead::decrypt(key, verifier, metaAad(meta), &verifierError);
+    const bool passwordOk = check == QByteArray(kVerifierPlaintext);
+    Secure::clear(check);
+    if (!passwordOk) {
         setError(error, QStringLiteral("Wrong password"));
         return false;
     }
 
-    const QByteArray dataKey = Aead::decrypt(key, encDataKey, metaAad(meta), error);
+    QByteArray dataKey = Aead::decrypt(key, encDataKey, metaAad(meta), error);
     if (dataKey.size() != Aead::KeySize) {
+        Secure::clear(dataKey);
         if (error && error->isEmpty())
             setError(error, QStringLiteral("Unable to read vault data key"));
         return false;
@@ -501,13 +508,15 @@ bool VaultStore::unlockWithKey(const QString &path, const VaultMeta &meta,
                 continue;
             const QByteArray blob = file.readAll();
             file.close();
-            const QByteArray plaintext = Aead::decrypt(dataKey, blob, accountAad(meta, id), nullptr);
+            QByteArray plaintext = Aead::decrypt(dataKey, blob, accountAad(meta, id), nullptr);
             if (plaintext.isEmpty())
                 continue;
             Account account;
-            if (!deserializeAccount(plaintext, &account))
+            const bool readable = deserializeAccount(plaintext, &account);
+            Secure::clear(plaintext);
+            if (!readable)
                 continue;
-            accounts.append(account);
+            accounts.append(std::move(account));
         }
     }
 
@@ -515,9 +524,8 @@ bool VaultStore::unlockWithKey(const QString &path, const VaultMeta &meta,
     m_path = path;
     m_paths = r;
     m_meta = meta;
-    m_passwordKey = key;
-    m_dataKey = dataKey;
-    m_accounts = accounts;
+    m_dataKey = std::move(dataKey);
+    m_accounts = std::move(accounts);
     m_unlocked = true;
     m_writable = false;
     m_ownsWritableLock = false;
@@ -534,11 +542,13 @@ bool VaultStore::changePassword(const QString &newPassword, QString *error)
     VaultMeta newMeta = m_meta;
     newMeta.salt = Kdf::randomBytes(Kdf::SaltSize);
 
-    const QByteArray newKey = Kdf::derive(newPassword, newMeta.salt, newMeta.kdf, error);
+    QByteArray newKey = Kdf::derive(newPassword, newMeta.salt, newMeta.kdf, error);
     if (newKey.isEmpty())
         return false;
 
-    return changePasswordWithKey(newMeta, newKey, error);
+    const bool ok = changePasswordWithKey(newMeta, newKey, error);
+    Secure::clear(newKey);
+    return ok;
 }
 
 bool VaultStore::changePasswordWithKey(const VaultMeta &meta, const QByteArray &key,
@@ -552,17 +562,14 @@ bool VaultStore::changePasswordWithKey(const VaultMeta &meta, const QByteArray &
     }
 
     const VaultMeta oldMeta = m_meta;
-    const QByteArray oldPasswordKey = m_passwordKey;
 
     m_meta = meta;
     m_meta.vaultId = oldMeta.vaultId;
     m_meta.formatVersion = oldMeta.formatVersion;
     m_meta.revision = oldMeta.revision;
-    m_passwordKey = key;
 
-    if (!saveMeta(error)) {
+    if (!saveMeta(key, error)) {
         m_meta = oldMeta;
-        m_passwordKey = oldPasswordKey;
         return false;
     }
     return true;
@@ -571,17 +578,8 @@ bool VaultStore::changePasswordWithKey(const VaultMeta &meta, const QByteArray &
 void VaultStore::lock()
 {
     releaseWritable();
-    if (!m_passwordKey.isEmpty()) {
-        m_passwordKey.fill(0);
-        m_passwordKey.clear();
-    }
-    if (!m_dataKey.isEmpty()) {
-        m_dataKey.fill(0);
-        m_dataKey.clear();
-    }
-    for (Account &account : m_accounts)
-        account.clearSecret();
-    m_accounts.clear();
+    Secure::clear(m_dataKey);
+    clearAccounts();
     m_meta = VaultMeta{};
     m_path.clear();
     m_paths = ResolvedPaths{};
@@ -631,7 +629,7 @@ bool VaultStore::addAccount(Account account, QString *error)
     if (!writeAccountFile(account, error))
         return false;
 
-    m_accounts.append(account);
+    m_accounts.append(std::move(account));
     return true;
 }
 
@@ -665,6 +663,7 @@ bool VaultStore::updateAccount(const Account &account, QString *error)
         if (m_accounts.at(i).id == account.id) {
             if (!writeAccountFile(account, error))
                 return false;
+            m_accounts[i].clearSecret();
             m_accounts[i] = account;
             return true;
         }
@@ -878,8 +877,9 @@ bool VaultStore::writeAccountFile(const Account &account, QString *error)
 {
     QDir().mkpath(m_paths.accountsDir);
     const QString filePath = m_paths.accountsDir + QLatin1Char('/') + accountFileName(account.id);
-    const QByteArray plaintext = serializeAccount(account);
+    QByteArray plaintext = serializeAccount(account);
     const QByteArray blob = Aead::encrypt(m_dataKey, plaintext, accountAad(m_meta, account.id), error);
+    Secure::clear(plaintext);
     if (blob.isEmpty())
         return false;
     return writeFileAtomic(filePath, blob, error);
@@ -907,9 +907,16 @@ bool VaultStore::hasTombstone(const QString &id) const
     return QFileInfo::exists(m_paths.deletedDir + QLatin1Char('/') + id + QStringLiteral(".tombstone"));
 }
 
+void VaultStore::clearAccounts()
+{
+    for (Account &account : m_accounts)
+        account.clearSecret();
+    m_accounts.clear();
+}
+
 void VaultStore::scanAccounts()
 {
-    m_accounts.clear();
+    clearAccounts();
     QDir accountsDir(m_paths.accountsDir);
     if (!accountsDir.exists())
         return;
@@ -924,22 +931,24 @@ void VaultStore::scanAccounts()
             continue;
         const QByteArray blob = file.readAll();
         file.close();
-        const QByteArray plaintext = Aead::decrypt(m_dataKey, blob, accountAad(m_meta, id), nullptr);
+        QByteArray plaintext = Aead::decrypt(m_dataKey, blob, accountAad(m_meta, id), nullptr);
         if (plaintext.isEmpty())
             continue;
         Account account;
-        if (!deserializeAccount(plaintext, &account))
+        const bool readable = deserializeAccount(plaintext, &account);
+        Secure::clear(plaintext);
+        if (!readable)
             continue;
-        m_accounts.append(account);
+        m_accounts.append(std::move(account));
     }
 }
 
-bool VaultStore::saveMeta(QString *error)
+bool VaultStore::saveMeta(const QByteArray &passwordKey, QString *error)
 {
-    m_meta.verifier = Aead::encrypt(m_passwordKey, QByteArray(kVerifierPlaintext), metaAad(m_meta), error);
+    m_meta.verifier = Aead::encrypt(passwordKey, QByteArray(kVerifierPlaintext), metaAad(m_meta), error);
     if (m_meta.verifier.isEmpty())
         return false;
-    return buildMetaDatabase(m_paths.metaPath, m_meta, m_passwordKey, m_dataKey, error);
+    return buildMetaDatabase(m_paths.metaPath, m_meta, passwordKey, m_dataKey, error);
 }
 
 bool VaultStore::buildMetaDatabase(const QString &dbPath, const VaultMeta &meta,

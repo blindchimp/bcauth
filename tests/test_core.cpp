@@ -3,6 +3,7 @@
 #include "core/Kdf.h"
 #include "core/MigrationParser.h"
 #include "core/Otp.h"
+#include "core/Secure.h"
 #include "core/VaultStore.h"
 
 #include "migration.qpb.h"
@@ -23,6 +24,7 @@ private slots:
     void kdf();
     void migration();
     void otpAuthUri();
+    void secureMemory();
     void vaultRoundTrip();
     void vaultConflict();
     void writableLockOwnership();
@@ -172,6 +174,22 @@ void CoreTests::otpAuthUri()
     QCOMPARE(account.period, 30);
     QCOMPARE(account.type, OtpType::Totp);
     QVERIFY(!account.secret.isEmpty());
+}
+
+void CoreTests::secureMemory()
+{
+    char buffer[8] = {'s', 'e', 'c', 'r', 'e', 't', '!', '!'};
+    Secure::zero(buffer, sizeof(buffer));
+    for (char byte : buffer)
+        QCOMPARE(byte, '\0');
+
+    QByteArray bytes("sensitive");
+    Secure::clear(bytes);
+    QVERIFY(bytes.isEmpty());
+
+    QString text = QStringLiteral("password");
+    Secure::clear(text);
+    QVERIFY(text.isEmpty());
 }
 
 void CoreTests::vaultRoundTrip()

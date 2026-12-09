@@ -130,7 +130,7 @@ Page {
                         Layout.fillWidth: true
                         enabled: !app.busy && app.writable
                         onClicked: {
-                            if (app.addManualAccount(
+                            const added = app.addManualAccount(
                                     issuer.text,
                                     accountName.text,
                                     secret.text,
@@ -138,7 +138,9 @@ Page {
                                     algorithmCombo.currentText,
                                     parseInt(digitsCombo.currentText),
                                     parseInt(period.text),
-                                    parseInt(counter.text)))
+                                    parseInt(counter.text))
+                            secret.text = ""
+                            if (added)
                                 page.done()
                         }
                     }
@@ -177,7 +179,10 @@ Page {
                         text: "Import link"
                         Layout.fillWidth: true
                         enabled: !app.busy && app.writable
-                        onClicked: app.importUri(uriText.text)
+                        onClicked: {
+                            app.importUri(uriText.text)
+                            uriText.text = ""
+                        }
                     }
 
                     Button {
@@ -278,7 +283,10 @@ Page {
     }
 
     onVisibleChanged: {
-        if (!visible)
+        if (!visible) {
+            secret.text = ""
+            uriText.text = ""
             app.stopCamera()
+        }
     }
 }

@@ -1,6 +1,7 @@
 #include "core/Kdf.h"
 
 #include "core/Aead.h"
+#include "core/Secure.h"
 
 #include <argon2.h>
 
@@ -17,30 +18,36 @@ QByteArray Kdf::randomBytes(int count)
 QByteArray Kdf::derive(const QString &password, const QByteArray &salt,
                        const KdfParams &params, QString *error)
 {
+    QByteArray passwordBytes = password.toUtf8();
+    const QByteArray key = derive(passwordBytes, salt, params, error);
+    Secure::clear(passwordBytes);
+    return key;
+}
+
+QByteArray Kdf::derive(const QByteArray &password, const QByteArray &salt,
+                       const KdfParams &params, QString *error)
+{
     if (salt.size() < 8) {
         if (error)
             *error = QStringLiteral("Invalid KDF salt");
         return {};
     }
 
-    QByteArray passwordBytes = password.toUtf8();
     QByteArray key(KeySize, '\0');
 
     const int result = argon2id_hash_raw(
         params.iterations,
         params.memoryKiB,
         params.parallelism,
-        passwordBytes.constData(),
-        static_cast<size_t>(passwordBytes.size()),
+        password.constData(),
+        static_cast<size_t>(password.size()),
         salt.constData(),
         static_cast<size_t>(salt.size()),
         key.data(),
         static_cast<size_t>(key.size()));
 
-    passwordBytes.fill(0);
-
     if (result != ARGON2_OK) {
-        key.fill(0);
+        Secure::clear(key);
         if (error)
             *error = QString::fromLatin1(argon2_error_message(result));
         return {};

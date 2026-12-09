@@ -14,4 +14,6 @@ public:
     static QByteArray randomBytes(int count);
     static QByteArray derive(const QString &password, const QByteArray &salt,
                              const KdfParams &params, QString *error = nullptr);
+    static QByteArray derive(const QByteArray &password, const QByteArray &salt,
+                             const KdfParams &params, QString *error = nullptr);
 };

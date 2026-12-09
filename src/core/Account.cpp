@@ -1,14 +1,18 @@
 #include "core/Types.h"
 
+#include "core/Secure.h"
+
 #include <QDataStream>
 #include <QIODevice>
 
+Account::~Account()
+{
+    clearSecret();
+}
+
 void Account::clearSecret()
 {
-    if (!secret.isEmpty()) {
-        secret.fill(0);
-        secret.clear();
-    }
+    Secure::clear(secret);
 }
 
 QString otpAlgorithmName(OtpAlgorithm algorithm)
