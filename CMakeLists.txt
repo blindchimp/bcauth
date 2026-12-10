@@ -281,6 +281,38 @@ if(BUILD_TESTING AND NOT IOS)
     add_test(NAME bcauth_tests COMMAND bcauth_tests)
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    option(BCAUTH_CLI_STATIC "Build bcauth-cli as a fully static executable" ON)
+
+    if(BCAUTH_CLI_STATIC)
+        find_library(BCAUTH_SQLITE3_STATIC NAMES libsqlite3.a REQUIRED)
+        set(BCAUTH_SQLITE3_LIBRARY "${BCAUTH_SQLITE3_STATIC}")
+    else()
+        find_package(SQLite3 REQUIRED)
+        set(BCAUTH_SQLITE3_LIBRARY SQLite::SQLite3)
+    endif()
+
+    add_executable(bcauth-cli
+        src/cli/main.cpp
+        src/cli/OtpGenerator.cpp
+        src/cli/Terminal.cpp
+        src/cli/VaultReader.cpp
+    )
+    target_include_directories(bcauth-cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(bcauth-cli
+        PRIVATE
+            bcauth_argon2
+            bcauth_crypto8
+            ${BCAUTH_SQLITE3_LIBRARY}
+    )
+    if(BCAUTH_CLI_STATIC)
+        target_link_libraries(bcauth-cli PRIVATE m dl pthread)
+        target_link_options(bcauth-cli PRIVATE
+            -static -static-libgcc -static-libstdc++ -no-pie
+        )
+    endif()
+endif()
+
 install(TARGETS bcauth
     BUNDLE DESTINATION .
     # On Android the app is built as a MODULE (shared) library, which needs a
@@ -288,3 +320,6 @@ install(TARGETS bcauth
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION bin
 )
+if(TARGET bcauth-cli)
+    install(TARGETS bcauth-cli RUNTIME DESTINATION bin)
+endif()
