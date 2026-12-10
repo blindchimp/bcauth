@@ -281,13 +281,51 @@ if(BUILD_TESTING AND NOT IOS)
     add_test(NAME bcauth_tests COMMAND bcauth_tests)
 endif()
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    option(BCAUTH_CLI_STATIC "Build bcauth-cli as a fully static executable" ON)
+# The emergency CLI is a small, Qt-free POSIX executable, so it is useful on
+# Linux and macOS desktop. Cross builds for iOS/Android have no shell to run it
+# in (and Xcode requires a bundle id for every target), so skip them there.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR (APPLE AND NOT IOS))
+    option(BCAUTH_CLI_STATIC "Link bcauth-cli's dependencies statically" ON)
 
+    set(BCAUTH_SQLITE3_LIBRARY)
+    set(BCAUTH_SQLITE3_INCLUDE_DIR)
     if(BCAUTH_CLI_STATIC)
-        find_library(BCAUTH_SQLITE3_STATIC NAMES libsqlite3.a REQUIRED)
-        set(BCAUTH_SQLITE3_LIBRARY "${BCAUTH_SQLITE3_STATIC}")
-    else()
+        set(_bcauth_sqlite_hints)
+        if(APPLE)
+            # macOS cannot produce a fully static executable (no static
+            # libSystem), but a static SQLite3 still keeps the CLI independent
+            # of Homebrew's shared libraries at runtime. Homebrew is the usual
+            # place a static libsqlite3.a lives on macOS.
+            find_program(BCAUTH_BREW_EXECUTABLE NAMES brew)
+            if(BCAUTH_BREW_EXECUTABLE)
+                execute_process(
+                    COMMAND "${BCAUTH_BREW_EXECUTABLE}" --prefix sqlite
+                    OUTPUT_VARIABLE _bcauth_sqlite_prefix
+                    OUTPUT_STRIP_TRAILING_WHITESPACE
+                    ERROR_QUIET
+                )
+                if(_bcauth_sqlite_prefix)
+                    list(APPEND _bcauth_sqlite_hints "${_bcauth_sqlite_prefix}/lib")
+                endif()
+            endif()
+        endif()
+        find_library(BCAUTH_SQLITE3_STATIC NAMES libsqlite3.a
+            HINTS ${_bcauth_sqlite_hints})
+        if(BCAUTH_SQLITE3_STATIC)
+            set(BCAUTH_SQLITE3_LIBRARY "${BCAUTH_SQLITE3_STATIC}")
+            if(APPLE AND _bcauth_sqlite_prefix)
+                set(BCAUTH_SQLITE3_INCLUDE_DIR "${_bcauth_sqlite_prefix}/include")
+            endif()
+        elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            message(FATAL_ERROR
+                "BCAUTH_CLI_STATIC is ON but libsqlite3.a was not found. "
+                "Install a static SQLite3 or set BCAUTH_CLI_STATIC=OFF.")
+        endif()
+    endif()
+
+    if(NOT BCAUTH_SQLITE3_LIBRARY)
+        # Shared SQLite is always present on macOS; on Linux this is the
+        # explicit non-static choice.
         find_package(SQLite3 REQUIRED)
         set(BCAUTH_SQLITE3_LIBRARY SQLite::SQLite3)
     endif()
@@ -298,14 +336,22 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/cli/Terminal.cpp
         src/cli/VaultReader.cpp
     )
-    target_include_directories(bcauth-cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_include_directories(bcauth-cli PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${BCAUTH_SQLITE3_INCLUDE_DIR}
+    )
     target_link_libraries(bcauth-cli
         PRIVATE
             bcauth_argon2
             bcauth_crypto8
             ${BCAUTH_SQLITE3_LIBRARY}
     )
-    if(BCAUTH_CLI_STATIC)
+
+    # -static and the GCC-only flags below do not exist on macOS: Apple does
+    # not ship static system libraries. There the CLI is as self-contained as
+    # the platform allows (crypto8/argon2/SQLite3 are linked statically) and
+    # only depends on libSystem/libc++, which are always on the machine.
+    if(BCAUTH_CLI_STATIC AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(bcauth-cli PRIVATE m dl pthread)
         target_link_options(bcauth-cli PRIVATE
             -static -static-libgcc -static-libstdc++ -no-pie
