@@ -29,7 +29,12 @@ sources (expected at `~/git/dwyco/bld/crypto8`; override with
 ctest --test-dir build     # core unit tests
 ```
 
-Packaging: `build_appimage.sh` (Linux), `build_dmg.sh` (macOS).
+Packaging: `build_appimage.sh` (Linux), `build_dmg.sh` (macOS), and
+`build_zip.ps1` (Windows portable ZIP):
+
+```powershell
+.\build_zip.ps1            # finds Qt 6.12 MSVC kit, builds Release, creates bcauth-<version>-win64.zip
+```
 
 ## Vault format
 

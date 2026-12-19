@@ -168,6 +168,12 @@ target_link_libraries(bcauth
         Qt6::Concurrent
 )
 
+# Build as a GUI-subsystem executable on Windows so launching bcauth doesn't
+# open (and keep) a console window behind the main window.
+if(WIN32)
+    set_target_properties(bcauth PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
+
 # Expose the version to the C++ sources at compile time.
 target_compile_definitions(bcauth PRIVATE
     APP_VERSION="${APP_VERSION}"
