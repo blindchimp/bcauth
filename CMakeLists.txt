@@ -172,6 +172,10 @@ target_link_libraries(bcauth
 # open (and keep) a console window behind the main window.
 if(WIN32)
     set_target_properties(bcauth PROPERTIES WIN32_EXECUTABLE TRUE)
+    # Embed the Windows icon resource so Explorer, shortcuts, and the taskbar
+    # show the app icon (the Qt resource icon only covers the window itself).
+    enable_language(RC)
+    target_sources(bcauth PRIVATE bcauth.rc)
 endif()
 
 # Expose the version to the C++ sources at compile time.
