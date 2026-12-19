@@ -41,11 +41,11 @@ AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersionLabel}
 AppPublisher={#AppPublisher}
 AppCopyright=Copyright (c) 2026 Dwyco
-DefaultDirName={userdocs}\Programs\{#AppName}
+DefaultDirName={userdocs}\Dwyco\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64
-; Per-user install under Documents\Programs: no elevation / UAC prompt.
+; Per-user install under Documents\Dwyco\Programs: no elevation / UAC prompt.
 PrivilegesRequired=lowest
 OutputDir={#OutputDir}
 OutputBaseFilename={#AppName}-{#AppVersionLabel}-win64-setup
@@ -66,6 +66,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "vcredist"; Description: "Install Microsoft Visual C++ Runtime (requires administrator approval)"; GroupDescription: "Dependencies:"; Check: NeedsVCRedist
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -74,10 +75,37 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"
 Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
+[UninstallDelete]
+Type: files; Name: "{userappdata}\bcauth\bcauth\settings.ini"
+Type: dirifempty; Name: "{userappdata}\bcauth\bcauth"
+Type: dirifempty; Name: "{userappdata}\bcauth"
+
 [Run]
-; Note: vc_redist.x64.exe is included in {app} for manual use if the VC++
-; runtime is missing, but it is not run here because it requires elevation.
+; vc_redist.x64.exe needs elevation; it is only offered as a task when the
+; VC++ x64 runtime is not already installed. shell exec triggers the UAC prompt
+; only if the user leaves that task selected.
+Filename: "{app}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing Microsoft Visual C++ Runtime..."; Flags: shellexec waituntilterminated runhidden; Check: ShouldInstallVCRedist
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Messages]
 ConfirmUninstall=Are you sure you want to completely remove %1 and all of its components?%n%nYour vaults will NOT be removed when you uninstall the program.
+
+[Code]
+function IsVCRedistInstalled: Boolean;
+var
+  Installed: Cardinal;
+begin
+  Result :=
+    (RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1)) or
+    (RegQueryDWordValue(HKLM32, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1));
+end;
+
+function NeedsVCRedist: Boolean;
+begin
+  Result := not IsVCRedistInstalled;
+end;
+
+function ShouldInstallVCRedist: Boolean;
+begin
+  Result := NeedsVCRedist and WizardIsTaskSelected('vcredist');
+end;

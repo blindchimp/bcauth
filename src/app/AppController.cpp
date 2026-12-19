@@ -18,6 +18,7 @@
 #include <QImage>
 #include <QPermissions>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QUuid>
 #include <QVideoFrame>
@@ -62,6 +63,20 @@ bool platformSupportsMinimize()
     return false;
 #else
     return true;
+#endif
+}
+
+QSettings makeSettings()
+{
+#ifdef Q_OS_WIN
+    // Keep settings out of the registry: store them as an INI file in the
+    // app's roaming data directory (%APPDATA%\bcauth\bcauth\settings.ini).
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(dir);
+    return QSettings(QDir(dir).filePath(QStringLiteral("settings.ini")),
+                     QSettings::IniFormat);
+#else
+    return QSettings();
 #endif
 }
 
@@ -926,14 +941,21 @@ void AppController::restartAutoLockTimer()
 
 void AppController::loadSettings()
 {
-    QSettings settings;
+    QSettings settings = makeSettings();
     m_vaultPath = settings.value(QStringLiteral("vault/path")).toString();
+    // If the remembered vault no longer exists, forget it so the user gets
+    // the vault-location screen instead of being dropped into "create vault"
+    // at a stale path.
+    if (!m_vaultPath.isEmpty() && !VaultStore::vaultExists(m_vaultPath)) {
+        m_vaultPath.clear();
+        settings.remove(QStringLiteral("vault/path"));
+    }
     m_autoLockEnabled = settings.value(QStringLiteral("security/autoLock"), true).toBool();
 }
 
 void AppController::saveSettings()
 {
-    QSettings settings;
+    QSettings settings = makeSettings();
     if (m_vaultPath.isEmpty())
         settings.remove(QStringLiteral("vault/path"));
     else
