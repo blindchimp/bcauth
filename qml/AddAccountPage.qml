@@ -246,9 +246,36 @@ Page {
         }
     }
 
+    MediaDevices {
+        id: mediaDevices
+    }
+
     Camera {
         id: camera
         active: app.cameraActive
+
+        // Phones often default to the selfie camera. The export QR code is
+        // usually shown on another screen, so prefer the rear camera whenever
+        // the device has one and keep the system default otherwise.
+        function preferRearCamera() {
+            for (let i = 0; i < mediaDevices.videoInputs.length; ++i) {
+                const device = mediaDevices.videoInputs[i]
+                if (device.position === CameraDevice.BackFace) {
+                    if (camera.cameraDevice.id !== device.id)
+                        camera.cameraDevice = device
+                    return
+                }
+            }
+        }
+
+        Component.onCompleted: preferRearCamera()
+    }
+
+    Connections {
+        target: mediaDevices
+        function onVideoInputsChanged() {
+            camera.preferRearCamera()
+        }
     }
 
     CaptureSession {
